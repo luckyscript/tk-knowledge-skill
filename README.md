@@ -64,17 +64,25 @@ python3 scripts/query.py --kb-dir ./kb timeline "安全"
 
 ### 3. 运行两阶段内容蒸馏
 
-支持 **OpenAI 兼容接口**（OpenAI / DeepSeek / 通义千问 / OpenRouter / OneAPI）或 **Google Gemini 原生接口**：
+内置 **阿里云百炼（DashScope）** 原生预设，同时支持 **OpenAI 兼容接口**（OpenAI / DeepSeek / OpenRouter / OneAPI）与 **Google Gemini 原生接口**：
 
 ```bash
-# 示例 A：OpenAI 兼容接口（如 DeepSeek）
-export TK_LLM_PROVIDER=openai
-export TK_LLM_BASE_URL=https://api.deepseek.com/v1
-export TK_LLM_API_KEY="sk-..."
-export TK_LLM_MODEL_FAST=deepseek-chat
-export TK_LLM_MODEL_STRONG=deepseek-reasoner
+# 示例 A：阿里云百炼（最简：只需设 DASHSCOPE_API_KEY 即可自动命中百炼预设！）
+export DASHSCOPE_API_KEY="sk-..."
+# 可选覆盖（默认 endpoint 为 https://dashscope.aliyuncs.com/compatible-mode/v1，默认模型 qwen-turbo / qwen-plus）：
+# export TK_LLM_PROVIDER=bailian
+# export TK_LLM_BASE_URL="https://dashscope-intl.aliyuncs.com/compatible-mode/v1"  # 如为新加坡国际站 Key
+# export TK_LLM_MODEL_FAST=qwen-turbo
+# export TK_LLM_MODEL_STRONG=qwen-plus   # 或 qwen-max / qwen3-max
 
-# 示例 B：Google Gemini 原生接口
+# 示例 B：其他 OpenAI 兼容接口（如 DeepSeek）
+# export TK_LLM_PROVIDER=openai
+# export TK_LLM_BASE_URL=https://api.deepseek.com/v1
+# export TK_LLM_API_KEY="sk-..."
+# export TK_LLM_MODEL_FAST=deepseek-chat
+# export TK_LLM_MODEL_STRONG=deepseek-reasoner
+
+# 示例 C：Google Gemini 原生接口
 # export TK_LLM_PROVIDER=gemini
 # export TK_LLM_API_KEY="AIza..."
 # export TK_LLM_MODEL_FAST=gemini-2.5-flash
@@ -103,13 +111,11 @@ python3 scripts/distill.py --kb-dir ./kb --mode daily
    git push -u origin main
    ```
 2. **配置仓库 Secrets & Variables**（`Settings → Secrets and variables → Actions`）：
-   - **Secrets**：
-     - `TK_LLM_API_KEY`：你的 LLM API Key（不填则自动降级为仅同步原文 + 刷新 `INDEX.md`，依然可正常运行）
-   - **Variables**（按你的模型服务商选填）：
-     - `TK_LLM_PROVIDER`：`openai`（默认，兼容 OpenAI/DeepSeek/Qwen/OpenRouter/OneAPI）或 `gemini`
-     - `TK_LLM_BASE_URL`：如 `https://api.deepseek.com/v1`（仅 `openai` 模式需要）
-     - `TK_LLM_MODEL_FAST`：阶段 1 打标模型（如 `deepseek-chat` / `gemini-2.5-flash`）
-     - `TK_LLM_MODEL_STRONG`：阶段 2 专题编译模型（如 `deepseek-reasoner` / `gemini-2.5-pro`）
+   - **阿里云百炼最简配置**：只需添加一个 Repository secret `DASHSCOPE_API_KEY`（值填百炼控制台的 `sk-...`），即可自动使用百炼端点（`https://dashscope.aliyuncs.com/compatible-mode/v1`）与 `qwen-turbo` / `qwen-plus`！
+     - 如使用**新加坡国际站**或**百炼业务空间专属域名**，可在 Variables 中补充 `TK_LLM_BASE_URL`；如需更换模型（如 `qwen-max`），补充 `TK_LLM_MODEL_FAST` / `TK_LLM_MODEL_STRONG`。
+   - **其他模型通用配置**：
+     - **Secret**：`TK_LLM_API_KEY`（不填则自动降级为仅同步原文 + 刷新 `INDEX.md`）
+     - **Variables**（按需）：`TK_LLM_PROVIDER`（`bailian` / `openai` / `gemini`）、`TK_LLM_BASE_URL`、`TK_LLM_MODEL_FAST`、`TK_LLM_MODEL_STRONG`
 3. **手动触发首次验证 / 批量回填**：
    - 打开 GitHub 仓库的 **Actions → Daily Sync & Distill tombkeeper KB → Run workflow**；
    - 表单支持自定义 `days`（如 `30`）、`article_pages`（如 `14` 拉完皮相专栏全部 69 篇）和 `distill_mode`（`daily` / `tag` / `compile` / `index-only`）；

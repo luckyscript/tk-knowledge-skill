@@ -84,16 +84,22 @@ jobs:
         env:
           TK_KB_DIR: ${{ github.workspace }}/kb
           DISTILL_MODE: ${{ github.event.inputs.distill_mode || 'daily' }}
-          TK_LLM_PROVIDER: ${{ vars.TK_LLM_PROVIDER || 'openai' }}
-          TK_LLM_BASE_URL: ${{ vars.TK_LLM_BASE_URL || 'https://api.openai.com/v1' }}
+          TK_LLM_PROVIDER: ${{ vars.TK_LLM_PROVIDER }}
+          TK_LLM_BASE_URL: ${{ vars.TK_LLM_BASE_URL }}
           TK_LLM_API_KEY: ${{ secrets.TK_LLM_API_KEY }}
-          TK_LLM_MODEL_FAST: ${{ vars.TK_LLM_MODEL_FAST || 'gpt-4o-mini' }}
-          TK_LLM_MODEL_STRONG: ${{ vars.TK_LLM_MODEL_STRONG || 'gpt-4o' }}
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          TK_LLM_MODEL_FAST: ${{ vars.TK_LLM_MODEL_FAST }}
+          TK_LLM_MODEL_STRONG: ${{ vars.TK_LLM_MODEL_STRONG }}
         run: |
+          HAS_KEY="no"
+          if [ -n "$TK_LLM_API_KEY" ] || [ -n "$DASHSCOPE_API_KEY" ]; then
+            HAS_KEY="yes"
+          fi
+
           if [ "$DISTILL_MODE" = "skip" ]; then
             echo "Distillation skipped by input."
-          elif [ "$DISTILL_MODE" = "index-only" ] || [ -z "$TK_LLM_API_KEY" ]; then
-            echo "Running index-only refresh (distill_mode=$DISTILL_MODE, api_key_set=$([ -n "$TK_LLM_API_KEY" ] && echo yes || echo no))."
+          elif [ "$DISTILL_MODE" = "index-only" ] || [ "$HAS_KEY" = "no" ]; then
+            echo "Running index-only refresh (distill_mode=$DISTILL_MODE, api_key_set=$HAS_KEY)."
             python3 scripts/distill.py --mode index-only
           else
             python3 scripts/distill.py --mode "$DISTILL_MODE"

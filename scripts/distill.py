@@ -4,11 +4,17 @@
 Zero third-party dependencies (uses stdlib urllib for OpenAI-compatible and Gemini REST APIs).
 
 Configuration via environment variables:
-  TK_LLM_PROVIDER     : "openai" (default, works with OpenAI/DeepSeek/Qwen/OpenRouter/OneAPI) or "gemini"
-  TK_LLM_API_KEY      : API key (also falls back to OPENAI_API_KEY or GEMINI_API_KEY)
-  TK_LLM_BASE_URL     : Base URL for openai-compatible provider (default: https://api.openai.com/v1)
-  TK_LLM_MODEL_FAST   : Stage-1 tagging model (default: gpt-4o-mini or gemini-2.5-flash)
-  TK_LLM_MODEL_STRONG : Stage-2 topic compilation model (default: gpt-4o or gemini-2.5-pro)
+  TK_LLM_PROVIDER     : "bailian" (alias: "dashscope"/"aliyun"), "openai" (default, works with
+                        OpenAI/DeepSeek/OpenRouter/OneAPI), or "gemini".
+                        If unset and DASHSCOPE_API_KEY is present, auto-selects "bailian".
+  TK_LLM_API_KEY      : API key (also falls back to DASHSCOPE_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY)
+  TK_LLM_BASE_URL     : Base URL override. Provider defaults:
+                        - bailian: https://dashscope.aliyuncs.com/compatible-mode/v1
+                          (override for intl: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+                           or workspace: https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1)
+                        - openai : https://api.openai.com/v1
+  TK_LLM_MODEL_FAST   : Stage-1 tagging model (defaults: bailian=qwen-turbo, openai=gpt-4o-mini, gemini=gemini-2.5-flash)
+  TK_LLM_MODEL_STRONG : Stage-2 compile model (defaults: bailian=qwen-plus, openai=gpt-4o, gemini=gemini-2.5-pro)
 """
 
 from __future__ import annotations
@@ -20,8 +26,9 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 from typing import Any, Callable, Optional
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 if __package__ in (None, ""):
@@ -40,8 +47,46 @@ from scripts.storage import KBStorage
 LLMCallable = Callable[[str, str, str], str]
 
 
+PROVIDER_PRESETS: dict[str, dict[str, str]] = {
+    "bailian": {
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "fast_model": "qwen-turbo",
+        "strong_model": "qwen-plus",
+    },
+    "openai": {
+        "base_url": "https://api.openai.com/v1",
+        "fast_model": "gpt-4o-mini",
+        "strong_model": "gpt-4o",
+    },
+    "gemini": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "fast_model": "gemini-2.5-flash",
+        "strong_model": "gemini-2.5-pro",
+    },
+}
+
+_THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>\s*", re.IGNORECASE)
+
+
+def _normalize_provider(raw: Optional[str]) -> str:
+    val = (raw or "").strip().lower()
+    if not val:
+        if os.environ.get("DASHSCOPE_API_KEY", "").strip():
+            return "bailian"
+        if os.environ.get("GEMINI_API_KEY", "").strip() and not os.environ.get("OPENAI_API_KEY", "").strip():
+            return "gemini"
+        return "openai"
+    if val in ("bailian", "dashscope", "aliyun", "qwen"):
+        return "bailian"
+    return val
+
+
+def _strip_think_tags(text: str) -> str:
+    return _THINK_TAG_RE.sub("", text).strip()
+
+
 class StdlibLLMClient:
-    """Zero-dependency HTTP LLM client supporting OpenAI-compatible and Gemini APIs."""
+    """Zero-dependency HTTP LLM client supporting Bailian (DashScope), OpenAI-compatible, and Gemini APIs."""
 
     def __init__(
         self,
@@ -52,32 +97,43 @@ class StdlibLLMClient:
         strong_model: Optional[str] = None,
         timeout: int = 120,
     ) -> None:
-        self.provider = (provider or os.environ.get("TK_LLM_PROVIDER") or "openai").strip().lower()
+        self.provider = _normalize_provider(provider or os.environ.get("TK_LLM_PROVIDER"))
+        preset = PROVIDER_PRESETS.get(self.provider, PROVIDER_PRESETS["openai"])
+
+        key_fallbacks = {
+            "bailian": os.environ.get("DASHSCOPE_API_KEY"),
+            "gemini": os.environ.get("GEMINI_API_KEY"),
+            "openai": os.environ.get("OPENAI_API_KEY") or os.environ.get("DASHSCOPE_API_KEY"),
+        }
         self.api_key = (
             api_key
             or os.environ.get("TK_LLM_API_KEY")
-            or (os.environ.get("GEMINI_API_KEY") if self.provider == "gemini" else os.environ.get("OPENAI_API_KEY"))
+            or key_fallbacks.get(self.provider)
             or ""
         ).strip()
         self.base_url = (
-            base_url or os.environ.get("TK_LLM_BASE_URL") or "https://api.openai.com/v1"
-        ).rstrip("/")
-        default_fast = "gemini-2.5-flash" if self.provider == "gemini" else "gpt-4o-mini"
-        default_strong = "gemini-2.5-pro" if self.provider == "gemini" else "gpt-4o"
-        self.fast_model = (fast_model or os.environ.get("TK_LLM_MODEL_FAST") or default_fast).strip()
-        self.strong_model = (strong_model or os.environ.get("TK_LLM_MODEL_STRONG") or default_strong).strip()
+            base_url or os.environ.get("TK_LLM_BASE_URL") or preset["base_url"]
+        ).strip().rstrip("/")
+        self.fast_model = (
+            fast_model or os.environ.get("TK_LLM_MODEL_FAST") or preset["fast_model"]
+        ).strip()
+        self.strong_model = (
+            strong_model or os.environ.get("TK_LLM_MODEL_STRONG") or preset["strong_model"]
+        ).strip()
         self.timeout = timeout
 
     def complete(self, system_prompt: str, user_prompt: str, model: str) -> str:
         if not self.api_key:
             raise RuntimeError(
-                "Missing LLM API key. Set TK_LLM_API_KEY (or OPENAI_API_KEY / GEMINI_API_KEY) before running distill.py."
+                "Missing LLM API key. Set TK_LLM_API_KEY (or DASHSCOPE_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY) "
+                "before running distill.py."
             )
         if self.provider == "gemini":
             return self._call_gemini(system_prompt, user_prompt, model)
+        # Both "bailian" (DashScope compatible-mode) and "openai" use OpenAI Chat Completions API
         return self._call_openai_compat(system_prompt, user_prompt, model)
 
-    def _call_openai_compat(self, system_prompt: str, user_prompt: str, model: str) -> str:
+    def _call_openai_compat(self, system_prompt: str, user_prompt: str, model: str, retries: int = 3) -> str:
         url = f"{self.base_url}/chat/completions"
         payload = {
             "model": model,
@@ -87,22 +143,37 @@ class StdlibLLMClient:
                 {"role": "user", "content": user_prompt},
             ],
         }
-        req = Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            },
-            method="POST",
-        )
-        try:
-            with urlopen(req, timeout=self.timeout) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-        except HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"OpenAI-compatible API error {exc.code}: {err_body}") from exc
-        return body["choices"][0]["message"]["content"]
+        data = json.dumps(payload).encode("utf-8")
+        last_err: Optional[Exception] = None
+        for attempt in range(retries):
+            req = Request(
+                url,
+                data=data,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self.api_key}",
+                },
+                method="POST",
+            )
+            try:
+                with urlopen(req, timeout=self.timeout) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                return _strip_think_tags(body["choices"][0]["message"]["content"])
+            except HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                last_err = RuntimeError(f"LLM API ({self.provider}) error {exc.code}: {err_body}")
+                if exc.code in (429, 500, 502, 503, 504) and attempt + 1 < retries:
+                    time.sleep(2.5 * (2**attempt))
+                    continue
+                raise last_err from exc
+            except URLError as exc:
+                last_err = RuntimeError(f"LLM API ({self.provider}) network error: {exc}")
+                if attempt + 1 < retries:
+                    time.sleep(2.0 * (2**attempt))
+                    continue
+                raise last_err from exc
+        assert last_err is not None
+        raise last_err
 
     def _call_gemini(self, system_prompt: str, user_prompt: str, model: str) -> str:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
@@ -128,8 +199,8 @@ class StdlibLLMClient:
 
 
 def extract_json_array(raw_text: str) -> list[dict[str, Any]]:
-    """Robustly parse a JSON array from LLM output (stripping markdown fences if present)."""
-    cleaned = raw_text.strip()
+    """Robustly parse a JSON array from LLM output (stripping <think> tags and markdown fences)."""
+    cleaned = _strip_think_tags(raw_text)
     fence_match = re.search(r"```(?:json)?\s*(\[[\s\S]*?\])\s*```", cleaned)
     if fence_match:
         cleaned = fence_match.group(1)

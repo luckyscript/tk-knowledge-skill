@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.distill import (
+    StdlibLLMClient,
     append_daily_digest,
+    extract_json_array,
     refresh_index_md,
     run_stage1_tagging,
     run_stage2_compile,
@@ -114,6 +118,39 @@ class TestDistillPipeline(unittest.TestCase):
         index_text = index_md.read_text(encoding="utf-8")
         self.assertIn("信息管理与阅读", index_text)
         self.assertIn("topics/information-management.md", index_text)
+
+    def test_bailian_preset_and_think_tag_stripping(self) -> None:
+        # Auto-select bailian when only DASHSCOPE_API_KEY is set
+        with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "sk-test-bailian"}, clear=True):
+            client = StdlibLLMClient()
+            self.assertEqual(client.provider, "bailian")
+            self.assertEqual(client.api_key, "sk-test-bailian")
+            self.assertEqual(client.base_url, "https://dashscope.aliyuncs.com/compatible-mode/v1")
+            self.assertEqual(client.fast_model, "qwen-turbo")
+            self.assertEqual(client.strong_model, "qwen-plus")
+
+        # Alias "dashscope" with custom workspace URL & model override
+        with patch.dict(
+            os.environ,
+            {
+                "TK_LLM_PROVIDER": "dashscope",
+                "TK_LLM_API_KEY": "sk-ws-key",
+                "TK_LLM_BASE_URL": "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/",
+                "TK_LLM_MODEL_STRONG": "qwen-max",
+            },
+            clear=True,
+        ):
+            client2 = StdlibLLMClient()
+            self.assertEqual(client2.provider, "bailian")
+            self.assertEqual(client2.base_url, "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")
+            self.assertEqual(client2.fast_model, "qwen-turbo")
+            self.assertEqual(client2.strong_model, "qwen-max")
+
+        # Strip <think>...</think> blocks from reasoning models
+        raw = '<think>分析一下这条微博...</think>\n[{"id": "weibo:w1", "value_score": 4}]'
+        parsed = extract_json_array(raw)
+        self.assertEqual(parsed[0]["id"], "weibo:w1")
+        self.assertEqual(parsed[0]["value_score"], 4)
 
 
 if __name__ == "__main__":
