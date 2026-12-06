@@ -1,0 +1,17 @@
+# Disposable derived caches (auto-rebuilt from plain-text SoT)
+.cache/
+*.db
+*.db-wal
+*.db-shm
+*.npy
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Local secrets & OS
+.env
+.DS_Store

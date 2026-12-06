@@ -1,0 +1,126 @@
+name: Daily Sync & Distill tombkeeper KB
+
+on:
+  schedule:
+    # Run daily at 08:00 Asia/Shanghai (00:00 UTC)
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Trailing days of Weibo to sync (e.g. 2 for daily, 30 for backfill)"
+        required: false
+        default: "2"
+      max_weibo_pages:
+        description: "Max Weibo pages to fetch (5 posts/page)"
+        required: false
+        default: "10"
+      articles:
+        description: "Article sections space-separated (wechat / baidu / xfocus, or 'none')"
+        required: false
+        default: "wechat"
+      article_pages:
+        description: "Pages per article section (5 articles/page; wechat total is 14)"
+        required: false
+        default: "1"
+      distill_mode:
+        description: "Distillation mode: daily | tag | compile | index-only | skip"
+        required: false
+        type: choice
+        default: "daily"
+        options:
+          - daily
+          - tag
+          - compile
+          - index-only
+          - skip
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tk-kb-daily-sync
+  cancel-in-progress: false
+
+jobs:
+  daily-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Incremental sync (Weibo + articles)
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+          INPUT_DAYS: ${{ github.event.inputs.days || '2' }}
+          INPUT_MAX_WEIBO_PAGES: ${{ github.event.inputs.max_weibo_pages || '10' }}
+          INPUT_ARTICLES: ${{ github.event.inputs.articles || 'wechat' }}
+          INPUT_ARTICLE_PAGES: ${{ github.event.inputs.article_pages || '1' }}
+        run: |
+          if [ "$INPUT_ARTICLES" = "none" ]; then
+            python3 scripts/sync_daily.py \
+              --days "$INPUT_DAYS" \
+              --max-weibo-pages "$INPUT_MAX_WEIBO_PAGES" \
+              --skip-articles \
+              --no-rebuild-index
+          else
+            # shellcheck disable=SC2086
+            python3 scripts/sync_daily.py \
+              --days "$INPUT_DAYS" \
+              --max-weibo-pages "$INPUT_MAX_WEIBO_PAGES" \
+              --articles $INPUT_ARTICLES \
+              --article-pages "$INPUT_ARTICLE_PAGES" \
+              --no-rebuild-index
+          fi
+
+      - name: Run two-stage distillation
+        if: ${{ (github.event.inputs.distill_mode || 'daily') != 'skip' && (github.event.inputs.distill_mode || 'daily') != 'index-only' && secrets.TK_LLM_API_KEY != '' }}
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+          DISTILL_MODE: ${{ github.event.inputs.distill_mode || 'daily' }}
+          TK_LLM_PROVIDER: ${{ vars.TK_LLM_PROVIDER || 'openai' }}
+          TK_LLM_BASE_URL: ${{ vars.TK_LLM_BASE_URL || 'https://api.openai.com/v1' }}
+          TK_LLM_API_KEY: ${{ secrets.TK_LLM_API_KEY }}
+          TK_LLM_MODEL_FAST: ${{ vars.TK_LLM_MODEL_FAST || 'gpt-4o-mini' }}
+          TK_LLM_MODEL_STRONG: ${{ vars.TK_LLM_MODEL_STRONG || 'gpt-4o' }}
+        run: |
+          python3 scripts/distill.py --mode "$DISTILL_MODE"
+
+      - name: Refresh Tier-0 INDEX.md (when LLM key unset or index-only)
+        if: ${{ secrets.TK_LLM_API_KEY == '' || github.event.inputs.distill_mode == 'index-only' }}
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+        run: |
+          python3 scripts/distill.py --mode index-only
+
+      - name: Write GitHub Actions Job Summary
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+        run: |
+          {
+            echo "## tombkeeper KB Daily Sync Summary"
+            echo ""
+            echo '```text'
+            python3 scripts/query.py stats
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit & push plain-text updates
+        run: |
+          git config user.name "tk-kb-bot"
+          git config user.email "tk-kb-bot@users.noreply.github.com"
+          git add kb/raw kb/meta kb/distilled
+          if git diff --cached --quiet; then
+            echo "No new plain-text updates today."
+          else
+            git commit -m "chore(kb): daily sync $(date -u +'%Y-%m-%d')"
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "HEAD:${{ github.ref_name }}"
+          fi

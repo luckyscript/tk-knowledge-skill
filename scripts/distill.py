@@ -1,0 +1,486 @@
+#!/usr/bin/env python3
+"""Two-stage LLM distillation pipeline for tk-knowledge-skill.
+
+Zero third-party dependencies (uses stdlib urllib for OpenAI-compatible and Gemini REST APIs).
+
+Configuration via environment variables:
+  TK_LLM_PROVIDER     : "openai" (default, works with OpenAI/DeepSeek/Qwen/OpenRouter/OneAPI) or "gemini"
+  TK_LLM_API_KEY      : API key (also falls back to OPENAI_API_KEY or GEMINI_API_KEY)
+  TK_LLM_BASE_URL     : Base URL for openai-compatible provider (default: https://api.openai.com/v1)
+  TK_LLM_MODEL_FAST   : Stage-1 tagging model (default: gpt-4o-mini or gemini-2.5-flash)
+  TK_LLM_MODEL_STRONG : Stage-2 topic compilation model (default: gpt-4o or gemini-2.5-pro)
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from typing import Any, Callable, Optional
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.indexer import ensure_index
+from scripts.prompts import (
+    TOPIC_TAXONOMY,
+    build_compile_topic_prompt,
+    build_tag_prompt,
+    topic_to_slug,
+)
+from scripts.schema import CST, Document, TagRecord, now_iso, resolve_kb_dir
+from scripts.storage import KBStorage
+
+LLMCallable = Callable[[str, str, str], str]
+
+
+class StdlibLLMClient:
+    """Zero-dependency HTTP LLM client supporting OpenAI-compatible and Gemini APIs."""
+
+    def __init__(
+        self,
+        provider: Optional[str] = None,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
+        fast_model: Optional[str] = None,
+        strong_model: Optional[str] = None,
+        timeout: int = 120,
+    ) -> None:
+        self.provider = (provider or os.environ.get("TK_LLM_PROVIDER") or "openai").strip().lower()
+        self.api_key = (
+            api_key
+            or os.environ.get("TK_LLM_API_KEY")
+            or (os.environ.get("GEMINI_API_KEY") if self.provider == "gemini" else os.environ.get("OPENAI_API_KEY"))
+            or ""
+        ).strip()
+        self.base_url = (
+            base_url or os.environ.get("TK_LLM_BASE_URL") or "https://api.openai.com/v1"
+        ).rstrip("/")
+        default_fast = "gemini-2.5-flash" if self.provider == "gemini" else "gpt-4o-mini"
+        default_strong = "gemini-2.5-pro" if self.provider == "gemini" else "gpt-4o"
+        self.fast_model = (fast_model or os.environ.get("TK_LLM_MODEL_FAST") or default_fast).strip()
+        self.strong_model = (strong_model or os.environ.get("TK_LLM_MODEL_STRONG") or default_strong).strip()
+        self.timeout = timeout
+
+    def complete(self, system_prompt: str, user_prompt: str, model: str) -> str:
+        if not self.api_key:
+            raise RuntimeError(
+                "Missing LLM API key. Set TK_LLM_API_KEY (or OPENAI_API_KEY / GEMINI_API_KEY) before running distill.py."
+            )
+        if self.provider == "gemini":
+            return self._call_gemini(system_prompt, user_prompt, model)
+        return self._call_openai_compat(system_prompt, user_prompt, model)
+
+    def _call_openai_compat(self, system_prompt: str, user_prompt: str, model: str) -> str:
+        url = f"{self.base_url}/chat/completions"
+        payload = {
+            "model": model,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        req = Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(req, timeout=self.timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"OpenAI-compatible API error {exc.code}: {err_body}") from exc
+        return body["choices"][0]["message"]["content"]
+
+    def _call_gemini(self, system_prompt: str, user_prompt: str, model: str) -> str:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
+        payload = {
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {"temperature": 0.2},
+        }
+        req = Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(req, timeout=self.timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Gemini API error {exc.code}: {err_body}") from exc
+        parts = body["candidates"][0]["content"]["parts"]
+        return "".join(p.get("text", "") for p in parts)
+
+
+def extract_json_array(raw_text: str) -> list[dict[str, Any]]:
+    """Robustly parse a JSON array from LLM output (stripping markdown fences if present)."""
+    cleaned = raw_text.strip()
+    fence_match = re.search(r"```(?:json)?\s*(\[[\s\S]*?\])\s*```", cleaned)
+    if fence_match:
+        cleaned = fence_match.group(1)
+    else:
+        start = cleaned.find("[")
+        end = cleaned.rfind("]")
+        if start != -1 and end != -1 and end > start:
+            cleaned = cleaned[start : end + 1]
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, list):
+        raise ValueError("Expected JSON array from Stage-1 tagging model")
+    return parsed
+
+
+def run_stage1_tagging(
+    storage: KBStorage,
+    llm_fn: LLMCallable,
+    model: str,
+    batch_size: int = 12,
+    limit: Optional[int] = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Tag all untagged documents in batches and persist to meta/tags/YYYY-MM.jsonl."""
+    all_docs = list(storage.iter_documents())
+    existing_tags = storage.load_all_tags()
+    doc_month_map = {d.id: d.year_month for d in all_docs}
+
+    pending = [d for d in all_docs if d.id not in existing_tags]
+    pending.sort(key=lambda d: (d.published_at, d.id), reverse=True)
+    if limit is not None:
+        pending = pending[:limit]
+
+    est_chars = sum(min(len(d.full_context), 1600) for d in pending)
+    if dry_run or not pending:
+        return {
+            "dry_run": dry_run,
+            "pending_count": len(pending),
+            "batches": (len(pending) + batch_size - 1) // batch_size if pending else 0,
+            "estimated_input_chars": est_chars,
+            "tagged_count": 0,
+            "new_high_value_topics": [],
+        }
+
+    new_tags: list[TagRecord] = []
+    high_value_topics: set[str] = set()
+
+    for i in range(0, len(pending), batch_size):
+        batch = pending[i : i + batch_size]
+        sys_p, usr_p = build_tag_prompt(batch)
+        raw_reply = llm_fn(sys_p, usr_p, model)
+        parsed = extract_json_array(raw_reply)
+        valid_ids = {d.id for d in batch}
+        now_ts = now_iso()
+
+        for obj in parsed:
+            doc_id = str(obj.get("id", "")).strip()
+            if doc_id not in valid_ids:
+                continue
+            score = max(1, min(5, int(obj.get("value_score", 2))))
+            raw_topics = obj.get("topics") or ["其他"]
+            topics = [t for t in raw_topics if t in TOPIC_TAXONOMY] or ["其他"]
+            entities = [str(e).strip() for e in (obj.get("entities") or []) if str(e).strip()][:5]
+            takeaway = str(obj.get("takeaway", "")).strip()
+            rec = TagRecord(
+                id=doc_id,
+                value_score=score,
+                topics=topics,
+                entities=entities,
+                takeaway=takeaway,
+                model=model,
+                tagged_at=now_ts,
+            )
+            new_tags.append(rec)
+            if score >= 4:
+                high_value_topics.update(topics)
+
+    written = storage.upsert_tags(new_tags, doc_month_map)
+    return {
+        "dry_run": False,
+        "pending_count": len(pending),
+        "tagged_count": written,
+        "new_high_value_topics": sorted(high_value_topics),
+    }
+
+
+def run_stage2_compile(
+    storage: KBStorage,
+    llm_fn: LLMCallable,
+    model: str,
+    target_topics: Optional[list[str]] = None,
+    min_score: int = 4,
+    max_entries_per_topic: int = 40,
+    incremental: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Compile high-value tagged documents into distilled/topics/<slug>.md dossiers."""
+    storage.ensure_dirs()
+    all_docs = {d.id: d for d in storage.iter_documents()}
+    all_tags = storage.load_all_tags()
+
+    by_topic: dict[str, list[tuple[Document, Optional[TagRecord]]]] = {}
+    for doc_id, doc in all_docs.items():
+        tag = all_tags.get(doc_id)
+        if not tag:
+            continue
+        is_long_article = doc.source != "weibo"
+        if tag.value_score >= min_score or (is_long_article and tag.value_score >= 3):
+            for t in tag.topics:
+                if target_topics and t not in target_topics:
+                    continue
+                by_topic.setdefault(t, []).append((doc, tag))
+
+    compiled_files: list[str] = []
+    plan_summary: dict[str, int] = {}
+    for topic_name, entries in sorted(by_topic.items()):
+        # Prioritize highest value_score, long articles, TK self-retweets, then recency
+        entries.sort(
+            key=lambda pair: (
+                pair[1].value_score if pair[1] else 0,
+                1 if pair[0].source != "weibo" else 0,
+                max(pair[0].retweet_by_tk_count, pair[0].quoted_retweet_by_tk_count),
+                pair[0].published_at,
+            ),
+            reverse=True,
+        )
+        selected = entries[:max_entries_per_topic]
+        plan_summary[topic_name] = len(selected)
+        if dry_run:
+            continue
+
+        slug = topic_to_slug(topic_name)
+        out_path = storage.topics_dir / f"{slug}.md"
+        existing_md = out_path.read_text(encoding="utf-8") if (incremental and out_path.exists()) else None
+        sys_p, usr_p = build_compile_topic_prompt(topic_name, selected, existing_markdown=existing_md)
+        markdown = llm_fn(sys_p, usr_p, model).strip()
+        if not markdown.startswith("#"):
+            markdown = f"# {topic_name}\n\n" + markdown
+        out_path.write_text(markdown + "\n", encoding="utf-8")
+        compiled_files.append(out_path.name)
+
+    if not dry_run:
+        refresh_index_md(storage)
+
+    return {
+        "dry_run": dry_run,
+        "topics_matched": plan_summary,
+        "compiled_files": compiled_files,
+    }
+
+
+def append_daily_digest(storage: KBStorage, newly_tagged_ids: list[str]) -> Optional[Path]:
+    """Append a concise Markdown summary of today's newly ingested/high-value posts."""
+    if not newly_tagged_ids:
+        return None
+    all_docs = {d.id: d for d in storage.iter_documents()}
+    all_tags = storage.load_all_tags()
+    today = datetime.now(CST)
+    month_file = storage.daily_dir / f"{today.strftime('%Y-%m')}.md"
+    date_header = f"## {today.strftime('%Y-%m-%d')}"
+
+    lines = [date_header, ""]
+    picks: list[tuple[Document, Optional[TagRecord]]] = []
+    for doc_id in newly_tagged_ids:
+        if doc_id in all_docs:
+            picks.append((all_docs[doc_id], all_tags.get(doc_id)))
+    picks.sort(key=lambda pair: (pair[1].value_score if pair[1] else 0, pair[0].published_at), reverse=True)
+
+    for doc, tag in picks[:10]:
+        score_str = f"[{tag.value_score}/5]" if tag else ""
+        topics_str = f" ({', '.join(tag.topics)})" if (tag and tag.topics) else ""
+        summary = (tag.takeaway if (tag and tag.takeaway) else doc.body[:120].replace("\n", " "))
+        lines.append(f"- **{doc.published_at}** {score_str}{topics_str} {summary} — [{doc.id}]({doc.url})")
+    lines.append("")
+    block = "\n".join(lines)
+
+    storage.ensure_dirs()
+    existing = month_file.read_text(encoding="utf-8") if month_file.exists() else f"# {today.strftime('%Y-%m')} 每日更新日志\n\n"
+    if date_header in existing:
+        # Replace today's section idempotently
+        pattern = re.compile(rf"{re.escape(date_header)}[\s\S]*?(?=\n## |\Z)")
+        updated = pattern.sub(block.rstrip(), existing)
+    else:
+        updated = existing.rstrip() + "\n\n" + block
+    month_file.write_text(updated.rstrip() + "\n", encoding="utf-8")
+    return month_file
+
+
+def refresh_index_md(storage: KBStorage) -> Path:
+    """Regenerate distilled/INDEX.md as the Tier-0 table of contents for all AI agents."""
+    storage.ensure_dirs()
+    all_docs = list(storage.iter_documents())
+    all_tags = storage.load_all_tags()
+
+    earliest = min((d.published_at for d in all_docs if d.published_at), default="暂无")
+    latest = max((d.published_at for d in all_docs if d.published_at), default="暂无")
+
+    source_counts: dict[str, int] = {}
+    for d in all_docs:
+        source_counts[d.source] = source_counts.get(d.source, 0) + 1
+    src_desc = " / ".join(f"{k}: {v}" for k, v in sorted(source_counts.items())) or "暂无"
+
+    topic_files = sorted(storage.topics_dir.glob("*.md"))
+    lines = [
+        "# tombkeeper 知识库蒸馏总索引（INDEX）",
+        "",
+        f"- **更新时间**：`{now_iso()}`",
+        f"- **收录规模**：共 `{len(all_docs)}` 条（{src_desc}），已打标 `{len(all_tags)}` 条",
+        f"- **时间跨度**：`{earliest}` ~ `{latest}`",
+        "",
+        "## 使用指引（面向 AI 智能体）",
+        "",
+        "1. 回答宏观方法论、思维模型或某领域系统观点时，优先阅读下方对应的蒸馏专题文档。",
+        "2. 需要核实具体原话、冷门细节或对比不同年份观点时，使用 `scripts/query.py search` / `timeline` 检索原始归档。",
+        "",
+        "## 蒸馏专题目录",
+        "",
+    ]
+
+    if not topic_files:
+        lines.append("_尚未生成专题蒸馏文档。配置 LLM API 后运行 `python3 scripts/distill.py --mode daily` 即可自动编译。_")
+    else:
+        for path in topic_files:
+            content = path.read_text(encoding="utf-8")
+            title_line = next((ln.lstrip("# ").strip() for ln in content.splitlines() if ln.startswith("# ")), path.stem)
+            summary = ""
+            in_overview = False
+            for ln in content.splitlines():
+                if ln.startswith("## 专题导览"):
+                    in_overview = True
+                    continue
+                if in_overview:
+                    if ln.startswith("## "):
+                        break
+                    if ln.strip():
+                        summary = ln.strip()
+                        break
+            rel = f"topics/{path.name}"
+            if summary:
+                lines.append(f"- **[{title_line}]({rel})**：{summary[:140]}")
+            else:
+                lines.append(f"- **[{title_line}]({rel})**")
+
+    lines.append("")
+    index_path = storage.distilled_dir / "INDEX.md"
+    index_path.write_text("\n".join(lines), encoding="utf-8")
+    return index_path
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Two-stage LLM distillation pipeline for tk-knowledge-skill.")
+    parser.add_argument("--kb-dir", help="Knowledge base directory")
+    parser.add_argument(
+        "--mode",
+        choices=["tag", "compile", "daily", "index-only"],
+        default="daily",
+        help="Distillation mode (default: daily)",
+    )
+    parser.add_argument("--topic", action="append", help="Restrict Stage-2 compilation to specific topic(s)")
+    parser.add_argument("--batch-size", type=int, default=12, help="Posts per Stage-1 tagging LLM call")
+    parser.add_argument("--limit", type=int, default=None, help="Max untagged documents to process in Stage-1")
+    parser.add_argument("--min-score", type=int, default=4, help="Min value_score for Stage-2 topic compilation")
+    parser.add_argument("--dry-run", action="store_true", help="Estimate work without calling LLM API")
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    storage = KBStorage(resolve_kb_dir(args.kb_dir))
+    storage.ensure_dirs()
+
+    if args.mode == "index-only":
+        idx_path = refresh_index_md(storage)
+        ensure_index(storage)
+        print(f"Refreshed {idx_path}")
+        return 0
+
+    client = StdlibLLMClient()
+
+    if args.mode == "tag":
+        res = run_stage1_tagging(
+            storage,
+            llm_fn=client.complete,
+            model=client.fast_model,
+            batch_size=args.batch_size,
+            limit=args.limit,
+            dry_run=args.dry_run,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        if not args.dry_run:
+            refresh_index_md(storage)
+            ensure_index(storage)
+        return 0
+
+    if args.mode == "compile":
+        res = run_stage2_compile(
+            storage,
+            llm_fn=client.complete,
+            model=client.strong_model,
+            target_topics=args.topic,
+            min_score=args.min_score,
+            incremental=False,
+            dry_run=args.dry_run,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    # mode == "daily": Stage-1 incremental tag -> Stage-2 incremental patch only on hit high-value topics
+    before_ids = set(storage.load_all_tags().keys())
+    tag_res = run_stage1_tagging(
+        storage,
+        llm_fn=client.complete,
+        model=client.fast_model,
+        batch_size=args.batch_size,
+        limit=args.limit,
+        dry_run=args.dry_run,
+    )
+    after_ids = set(storage.load_all_tags().keys())
+    newly_tagged = sorted(after_ids - before_ids)
+
+    hit_topics = tag_res.get("new_high_value_topics") or []
+    compile_res: dict[str, Any] = {"skipped": True, "reason": "no new high-value topics"}
+    if hit_topics and not args.dry_run:
+        compile_res = run_stage2_compile(
+            storage,
+            llm_fn=client.complete,
+            model=client.strong_model,
+            target_topics=hit_topics,
+            min_score=args.min_score,
+            incremental=True,
+            dry_run=False,
+        )
+
+    digest_path = append_daily_digest(storage, newly_tagged) if not args.dry_run else None
+    if not args.dry_run:
+        refresh_index_md(storage)
+        ensure_index(storage)
+
+    print(
+        json.dumps(
+            {
+                "stage1_tag": tag_res,
+                "stage2_compile": compile_res,
+                "daily_digest": str(digest_path) if digest_path else None,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

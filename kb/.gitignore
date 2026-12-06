@@ -1,0 +1,6 @@
+.cache/
+*.db
+*.db-wal
+*.db-shm
+*.npy
+.DS_Store

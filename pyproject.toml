@@ -1,0 +1,15 @@
+[project]
+name = "tk-knowledge-skill"
+version = "0.1.0"
+description = "Cross-agent AI Skill and plain-text knowledge base for tombkeeper.io (Weibo + WeChat/blog archives) with daily incremental sync, two-stage LLM distillation, and zero-dependency SQLite FTS5 retrieval."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+semantic = ["numpy>=1.24"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+tk-query = "scripts.query:main"
+tk-sync = "scripts.sync_daily:main"
+tk-distill = "scripts.distill:main"
