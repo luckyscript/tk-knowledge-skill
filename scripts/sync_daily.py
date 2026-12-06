@@ -104,15 +104,19 @@ def main(argv: Optional[list[str]] = None) -> int:
             state["last_weibo_range"] = {"start_date": start_date, "end_date": end_date, "count": len(weibo_docs)}
 
         if not args.skip_articles and args.articles:
+            existing_full_ids = {
+                d.id for d in storage.iter_documents() if d.source != "weibo" and not d.is_truncated
+            }
             for section in args.articles:
-                print(f"[sync] Fetching /{section} articles (max {args.article_pages} pages, limit={args.article_limit})...")
+                print(f"[sync] Fetching /{section} articles (max {args.article_pages} pages, limit={args.article_limit})...", flush=True)
                 art_docs = adapter.fetch_articles(
                     section=section,
                     max_pages=args.article_pages,
                     fetch_full=True,
                     limit=args.article_limit,
+                    existing_full_ids=existing_full_ids,
                 )
-                print(f"[sync] Fetched {len(art_docs)} /{section} articles.")
+                print(f"[sync] Fetched {len(art_docs)} new /{section} articles.", flush=True)
                 fetched_docs.extend(art_docs)
                 state.setdefault("last_articles", {})[section] = len(art_docs)
 

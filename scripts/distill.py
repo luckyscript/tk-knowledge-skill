@@ -95,7 +95,7 @@ class StdlibLLMClient:
         base_url: Optional[str] = None,
         fast_model: Optional[str] = None,
         strong_model: Optional[str] = None,
-        timeout: int = 120,
+        timeout: int = 180,
     ) -> None:
         self.provider = _normalize_provider(provider or os.environ.get("TK_LLM_PROVIDER"))
         preset = PROVIDER_PRESETS.get(self.provider, PROVIDER_PRESETS["openai"])
@@ -247,8 +247,10 @@ def run_stage1_tagging(
     new_tags: list[TagRecord] = []
     high_value_topics: set[str] = set()
 
-    for i in range(0, len(pending), batch_size):
+    total_batches = (len(pending) + batch_size - 1) // batch_size
+    for b_idx, i in enumerate(range(0, len(pending), batch_size), 1):
         batch = pending[i : i + batch_size]
+        print(f"[distill:tag] Batch {b_idx}/{total_batches} ({len(batch)} docs) via {model}...", flush=True)
         sys_p, usr_p = build_tag_prompt(batch)
         raw_reply = llm_fn(sys_p, usr_p, model)
         parsed = extract_json_array(raw_reply)
@@ -334,6 +336,10 @@ def run_stage2_compile(
         slug = topic_to_slug(topic_name)
         out_path = storage.topics_dir / f"{slug}.md"
         existing_md = out_path.read_text(encoding="utf-8") if (incremental and out_path.exists()) else None
+        print(
+            f"[distill:compile] Topic '{topic_name}' ({len(selected)} docs, incremental={bool(existing_md)}) via {model}...",
+            flush=True,
+        )
         sys_p, usr_p = build_compile_topic_prompt(topic_name, selected, existing_markdown=existing_md)
         markdown = llm_fn(sys_p, usr_p, model).strip()
         if not markdown.startswith("#"):

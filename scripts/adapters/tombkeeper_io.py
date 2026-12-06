@@ -604,8 +604,12 @@ class TombkeeperIOAdapter(SourceAdapter):
         max_pages: int = 2,
         fetch_full: bool = True,
         limit: Optional[int] = None,
+        existing_full_ids: Optional[set[str]] = None,
     ) -> list[Document]:
-        """Fetch articles from /wechat, /baidu, or /xfocus (allowed by robots.txt)."""
+        """Fetch articles from /wechat, /baidu, or /xfocus (allowed by robots.txt).
+
+        Skips detail HTTP requests for IDs already present in existing_full_ids.
+        """
         if section not in ("wechat", "baidu", "xfocus"):
             raise ValueError(f"Unsupported article section: {section}")
 
@@ -629,8 +633,12 @@ class TombkeeperIOAdapter(SourceAdapter):
         if not fetch_full:
             return summaries
 
+        skip_ids = existing_full_ids or set()
         full_docs: list[Document] = []
-        for summary in summaries:
+        for idx, summary in enumerate(summaries, 1):
+            if summary.id in skip_ids:
+                continue
+            print(f"[sync] Fetching /{section} detail ({idx}/{len(summaries)}): {summary.title or summary.raw_id}", flush=True)
             detail_html = self.fetch_html(summary.url)
             full_doc = parse_article_detail_html(
                 detail_html,
