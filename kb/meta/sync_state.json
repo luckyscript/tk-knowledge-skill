@@ -5,12 +5,12 @@
     "count": 5
   },
   "last_articles": {
-    "wechat": 5
+    "wechat": 64
   },
   "last_upsert": {
-    "added": 3,
+    "added": 65,
     "updated": 0,
-    "unchanged": 7
+    "unchanged": 4
   },
-  "updated_at": "2026-12-06T21:25:06+08:00"
+  "updated_at": "2026-12-06T22:06:00+08:00"
 }

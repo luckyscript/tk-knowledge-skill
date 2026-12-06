@@ -1,0 +1,2 @@
+{"id": "wechat:e310d736ca2a4ddc", "value_score": 4, "topics": ["学习方法与个人成长", "网络安全与漏洞研究"], "entities": ["BadTunnel", "NetBios", "IDS", "内存破坏", "安全研究者"], "takeaway": "反驳“跨领域天赋”神话，强调搬砖积累、信息收集和沟通能力是安全研究成长的必要条件。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:09:22+08:00"}
+{"id": "wechat:e3752a5c71f86e43", "value_score": 5, "topics": ["网络安全与漏洞研究", "思维模型与认知"], "entities": ["数字空间", "信息安全", "物理空间", "电商系统", "互联网安全领袖峰会"], "takeaway": "用宇宙与生物演化类比数字空间安全，解释漏洞从微观代码问题向复杂系统关系演化。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:09:22+08:00"}

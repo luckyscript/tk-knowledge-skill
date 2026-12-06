@@ -1,0 +1,2 @@
+{"id": "wechat:d769a9f78efef8e9", "value_score": 4, "topics": ["网络安全与漏洞研究", "生活与消费防坑"], "entities": ["BlackHat US", "拉斯维加斯", "Mandalay Bay", "旧金山", "签证"], "takeaway": "提供参加BlackHat US的签证、交通、气候、住宿和会场准备等实用经验。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:09:22+08:00"}
+{"id": "wechat:f92605b2a27d3b94", "value_score": 3, "topics": ["网络安全与漏洞研究", "其他"], "entities": ["GeekPwn", "机器特工挑战赛", "跨次元 CTF", "USB", "无人机"], "takeaway": "介绍GeekPwn两个跨物理与数字世界的挑战赛，强调突破单一维度限制的安全攻防思路。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:09:22+08:00"}

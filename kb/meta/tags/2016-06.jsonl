@@ -1,0 +1,1 @@
+{"id": "wechat:e5993022c2b4e37d", "value_score": 5, "topics": ["网络安全与漏洞研究", "社会观察与公共议题"], "entities": ["白帽子", "刑法", "Shellshock", "SQL注入", "SRC"], "takeaway": "梳理白帽子漏洞测试的法律边界与情节标准，强调控制数据种类数量、不植入后门。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:09:22+08:00"}

@@ -1,0 +1,1 @@
+{"id": "wechat:1a89b4f10613bfb4", "value_score": 4, "topics": ["网络安全与漏洞研究", "工程技术与架构"], "entities": ["nmap", "traceroute", "RFC 1025", "RFC 793", "Xmas Scan"], "takeaway": "解释圣诞扫描命名与原理，并演示通过多IP和TTL构造traceroute输出。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:08:48+08:00"}

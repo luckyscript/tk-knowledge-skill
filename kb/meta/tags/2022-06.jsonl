@@ -1,0 +1,1 @@
+{"id": "wechat:f3d68beea937657c", "value_score": 4, "topics": ["思维模型与认知", "经济商业与投资"], "entities": ["R语言", "JavaScript", "贫富差距", "随机分配", "Chrome控制台"], "takeaway": "用JavaScript模拟随机香蕉分配，说明即便起点相同，随机过程也会导致财富分化。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:08:09+08:00"}

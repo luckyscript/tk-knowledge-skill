@@ -1,0 +1,2 @@
+{"id": "wechat:770ec616edca52a8", "value_score": 4, "topics": ["学习方法与个人成长", "思维模型与认知"], "entities": ["Google", "曾国藩", "周芷若", "赵敏", "Offer"], "takeaway": "面对两个优质选择时，过度比较源于贪念，应接受不确定性并避免精神内耗。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:08:09+08:00"}
+{"id": "wechat:b4d2a44c6818dfb9", "value_score": 4, "topics": ["历史人文与哲学"], "entities": ["谢枋得", "文天祥", "岳飞", "正气砚", "吴鲁"], "takeaway": "通过谢枋得绝食殉节与正气砚流传，展现岳飞、文天祥、谢枋得等民族气节的文化记忆。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:08:09+08:00"}

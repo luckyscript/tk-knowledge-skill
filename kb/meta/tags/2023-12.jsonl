@@ -1,0 +1,2 @@
+{"id": "wechat:33283ec94da69f58", "value_score": 2, "topics": ["其他"], "entities": ["100 个人的 2023 年"], "takeaway": "仅给出年度总结标题，缺少正文，无法提取有效信息。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:06:43+08:00"}
+{"id": "wechat:5089ff3cfce5ba2f", "value_score": 4, "topics": ["工程技术与架构", "信息管理与阅读"], "entities": ["iPhone", "Lightning转USB适配器", "iOS文件APP", "SMB", "图书APP"], "takeaway": "不联网向iPhone导入EPUB/PDF可用Lightning转USB接U盘，或通过iOS文件APP连接Windows SMB共享。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:06:43+08:00"}
