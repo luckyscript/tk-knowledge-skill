@@ -1,0 +1,2 @@
+{"id": "wechat:1CH71NY6Rhc", "value_score": 5, "topics": ["AI与大模型", "经济商业与投资"], "entities": ["ChatGPT", "GPT-4", "OpenClaw", "Token", "Elon Musk"], "takeaway": "认为大模型发展从聊天到自治代理，Token可能成为高上限消费品和现实世界点券。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T21:25:44+08:00"}
+{"id": "wechat:1Yx2n7NpIgz", "value_score": 5, "topics": ["信息管理与阅读"], "entities": ["短视频", "推荐算法", "信息过滤"], "takeaway": "主张在信息过载时代训练默认不接收与过滤能力，掌控而非被算法推送掌控。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T21:25:44+08:00"}
