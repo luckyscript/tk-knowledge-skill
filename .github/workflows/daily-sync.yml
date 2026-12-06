@@ -80,8 +80,7 @@ jobs:
               --no-rebuild-index
           fi
 
-      - name: Run two-stage distillation
-        if: ${{ (github.event.inputs.distill_mode || 'daily') != 'skip' && (github.event.inputs.distill_mode || 'daily') != 'index-only' && secrets.TK_LLM_API_KEY != '' }}
+      - name: Run distillation or refresh Tier-0 INDEX.md
         env:
           TK_KB_DIR: ${{ github.workspace }}/kb
           DISTILL_MODE: ${{ github.event.inputs.distill_mode || 'daily' }}
@@ -91,14 +90,14 @@ jobs:
           TK_LLM_MODEL_FAST: ${{ vars.TK_LLM_MODEL_FAST || 'gpt-4o-mini' }}
           TK_LLM_MODEL_STRONG: ${{ vars.TK_LLM_MODEL_STRONG || 'gpt-4o' }}
         run: |
-          python3 scripts/distill.py --mode "$DISTILL_MODE"
-
-      - name: Refresh Tier-0 INDEX.md (when LLM key unset or index-only)
-        if: ${{ secrets.TK_LLM_API_KEY == '' || github.event.inputs.distill_mode == 'index-only' }}
-        env:
-          TK_KB_DIR: ${{ github.workspace }}/kb
-        run: |
-          python3 scripts/distill.py --mode index-only
+          if [ "$DISTILL_MODE" = "skip" ]; then
+            echo "Distillation skipped by input."
+          elif [ "$DISTILL_MODE" = "index-only" ] || [ -z "$TK_LLM_API_KEY" ]; then
+            echo "Running index-only refresh (distill_mode=$DISTILL_MODE, api_key_set=$([ -n "$TK_LLM_API_KEY" ] && echo yes || echo no))."
+            python3 scripts/distill.py --mode index-only
+          else
+            python3 scripts/distill.py --mode "$DISTILL_MODE"
+          fi
 
       - name: Write GitHub Actions Job Summary
         env:
