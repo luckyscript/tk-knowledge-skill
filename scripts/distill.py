@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,8 @@ from scripts.indexer import ensure_index
 from scripts.prompts import (
     TOPIC_TAXONOMY,
     build_compile_topic_prompt,
+    build_map_era_prompt,
+    build_reduce_topic_prompt,
     build_tag_prompt,
     topic_to_slug,
 )
@@ -288,17 +291,48 @@ def run_stage1_tagging(
     }
 
 
+def _partition_chronological_chunks(
+    entries: list[tuple[Document, Optional[TagRecord]]],
+    chunk_size: int = 20,
+) -> list[tuple[str, list[tuple[Document, Optional[TagRecord]]]]]:
+    """Partition entries chronologically into balanced era chunks."""
+    ordered = sorted(entries, key=lambda pair: (pair[0].published_at, pair[0].id))
+    chunks: list[tuple[str, list[tuple[Document, Optional[TagRecord]]]]] = []
+    for i in range(0, len(ordered), chunk_size):
+        slice_entries = ordered[i : i + chunk_size]
+        start_ym = slice_entries[0][0].year_month
+        end_ym = slice_entries[-1][0].year_month
+        label = start_ym if start_ym == end_ym else f"{start_ym} ~ {end_ym}"
+        chunks.append((label, slice_entries))
+    return chunks
+
+
+def _chunk_cache_key(entries: list[tuple[Document, Optional[TagRecord]]]) -> str:
+    h = hashlib.sha256()
+    for doc, tag in sorted(entries, key=lambda pair: pair[0].id):
+        score = tag.value_score if tag else 0
+        h.update(f"{doc.id}:{len(doc.full_context)}:{score}\n".encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
 def run_stage2_compile(
     storage: KBStorage,
     llm_fn: LLMCallable,
     model: str,
     target_topics: Optional[list[str]] = None,
     min_score: int = 4,
-    max_entries_per_topic: int = 40,
+    max_entries_per_topic: int = 160,
     incremental: bool = False,
     dry_run: bool = False,
+    map_model: Optional[str] = None,
+    map_reduce_threshold: int = 25,
+    chunk_size: int = 20,
 ) -> dict[str, Any]:
-    """Compile high-value tagged documents into distilled/topics/<slug>.md dossiers."""
+    """Compile high-value tagged documents into distilled/topics/<slug>.md dossiers.
+
+    Automatically switches to chronological Map-Reduce hierarchical compilation when a topic
+    exceeds map_reduce_threshold entries, caching unchanged Era Digests under meta/era_digests/.
+    """
     storage.ensure_dirs()
     all_docs = {d.id: d for d in storage.iter_documents()}
     all_tags = storage.load_all_tags()
@@ -316,7 +350,9 @@ def run_stage2_compile(
                 by_topic.setdefault(t, []).append((doc, tag))
 
     compiled_files: list[str] = []
-    plan_summary: dict[str, int] = {}
+    plan_summary: dict[str, Any] = {}
+    mapper_model = map_model or model
+
     for topic_name, entries in sorted(by_topic.items()):
         # Prioritize highest value_score, long articles, TK self-retweets, then recency
         entries.sort(
@@ -329,19 +365,56 @@ def run_stage2_compile(
             reverse=True,
         )
         selected = entries[:max_entries_per_topic]
-        plan_summary[topic_name] = len(selected)
+        use_map_reduce = (not incremental) and len(selected) > map_reduce_threshold
+        plan_summary[topic_name] = {
+            "entries": len(selected),
+            "strategy": "map_reduce" if use_map_reduce else ("incremental" if incremental else "direct"),
+        }
         if dry_run:
             continue
 
         slug = topic_to_slug(topic_name)
         out_path = storage.topics_dir / f"{slug}.md"
-        existing_md = out_path.read_text(encoding="utf-8") if (incremental and out_path.exists()) else None
-        print(
-            f"[distill:compile] Topic '{topic_name}' ({len(selected)} docs, incremental={bool(existing_md)}) via {model}...",
-            flush=True,
-        )
-        sys_p, usr_p = build_compile_topic_prompt(topic_name, selected, existing_markdown=existing_md)
-        markdown = llm_fn(sys_p, usr_p, model).strip()
+
+        if use_map_reduce:
+            era_dir = storage.meta_dir / "era_digests" / slug
+            era_dir.mkdir(parents=True, exist_ok=True)
+            chunks = _partition_chronological_chunks(selected, chunk_size=chunk_size)
+            era_digests: list[tuple[str, str]] = []
+            for idx, (era_label, chunk_entries) in enumerate(chunks, 1):
+                cache_key = _chunk_cache_key(chunk_entries)
+                cache_file = era_dir / f"{idx:02d}_{cache_key}.md"
+                if cache_file.exists():
+                    print(
+                        f"[distill:map] Topic '{topic_name}' era {idx}/{len(chunks)} ({era_label}) [cache hit]",
+                        flush=True,
+                    )
+                    digest_md = cache_file.read_text(encoding="utf-8").strip()
+                else:
+                    print(
+                        f"[distill:map] Topic '{topic_name}' era {idx}/{len(chunks)} ({era_label}, {len(chunk_entries)} docs) via {mapper_model}...",
+                        flush=True,
+                    )
+                    m_sys, m_usr = build_map_era_prompt(topic_name, era_label, chunk_entries)
+                    digest_md = llm_fn(m_sys, m_usr, mapper_model).strip()
+                    cache_file.write_text(digest_md + "\n", encoding="utf-8")
+                era_digests.append((era_label, digest_md))
+
+            print(
+                f"[distill:reduce] Topic '{topic_name}' synthesizing {len(era_digests)} era digests via {model}...",
+                flush=True,
+            )
+            r_sys, r_usr = build_reduce_topic_prompt(topic_name, era_digests)
+            markdown = llm_fn(r_sys, r_usr, model).strip()
+        else:
+            existing_md = out_path.read_text(encoding="utf-8") if (incremental and out_path.exists()) else None
+            print(
+                f"[distill:compile] Topic '{topic_name}' ({len(selected)} docs, incremental={bool(existing_md)}) via {model}...",
+                flush=True,
+            )
+            sys_p, usr_p = build_compile_topic_prompt(topic_name, selected, existing_markdown=existing_md)
+            markdown = llm_fn(sys_p, usr_p, model).strip()
+
         if not markdown.startswith("#"):
             markdown = f"# {topic_name}\n\n" + markdown
         out_path.write_text(markdown + "\n", encoding="utf-8")
@@ -468,6 +541,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--batch-size", type=int, default=12, help="Posts per Stage-1 tagging LLM call")
     parser.add_argument("--limit", type=int, default=None, help="Max untagged documents to process in Stage-1")
     parser.add_argument("--min-score", type=int, default=4, help="Min value_score for Stage-2 topic compilation")
+    parser.add_argument("--map-threshold", type=int, default=25, help="Entry count above which Map-Reduce kicks in")
+    parser.add_argument("--chunk-size", type=int, default=20, help="Entries per chronological Map chunk")
     parser.add_argument("--dry-run", action="store_true", help="Estimate work without calling LLM API")
     return parser
 
@@ -510,6 +585,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             min_score=args.min_score,
             incremental=False,
             dry_run=args.dry_run,
+            map_model=client.fast_model,
+            map_reduce_threshold=args.map_threshold,
+            chunk_size=args.chunk_size,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0

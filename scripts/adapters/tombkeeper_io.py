@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+import json
 import random
 import re
 import time
-from typing import Optional
+from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 from urllib.request import Request, urlopen
@@ -34,6 +35,158 @@ _RETWEET_RE = re.compile(r"被tk转发\s*(\d+)\s*次")
 _WEIBO_ID_RE = re.compile(r"/weibo/([A-Za-z0-9]+)")
 _WEIBO_DETAIL_RE = re.compile(r"weibo\.com/detail/([A-Za-z0-9]+)")
 _ARTICLE_PATH_RE = re.compile(r"^/(wechat|baidu|xfocus)/([^/?#]+)")
+_NEXT_F_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
+_RSC_HEADER_RE = re.compile(r"^([0-9a-fA-F]+):(.*)$")
+_RSC_TEXT_CHUNK_RE = re.compile(r"^T([0-9a-fA-F]+),(.*)$", re.S)
+
+
+def _parse_rsc_flight_rows(stream: str) -> dict[str, Any]:
+    """Parse Next.js App Router RSC flight text into {row_id: parsed_value}.
+
+    Handles both JSON rows (`1c:{...}`) and length-prefixed UTF-8 text chunks (`2a:T3e8,...`).
+    """
+    rows: dict[str, Any] = {}
+    raw_bytes = stream.encode("utf-8")
+    pos = 0
+    total = len(raw_bytes)
+
+    while pos < total:
+        # Skip leading newlines
+        while pos < total and raw_bytes[pos : pos + 1] in (b"\n", b"\r"):
+            pos += 1
+        if pos >= total:
+            break
+
+        colon = raw_bytes.find(b":", pos)
+        if colon == -1:
+            break
+        row_id = raw_bytes[pos:colon].decode("ascii", errors="ignore").strip()
+        pos = colon + 1
+
+        # Check for T<hex_len>,<bytes> text chunk
+        if pos < total and raw_bytes[pos : pos + 1] == b"T":
+            comma = raw_bytes.find(b",", pos + 1)
+            if comma != -1:
+                hex_len_str = raw_bytes[pos + 1 : comma].decode("ascii", errors="ignore")
+                try:
+                    byte_len = int(hex_len_str, 16)
+                    start = comma + 1
+                    end = min(total, start + byte_len)
+                    rows[row_id] = raw_bytes[start:end].decode("utf-8", errors="replace")
+                    pos = end
+                    continue
+                except ValueError:
+                    pass
+
+        nl = raw_bytes.find(b"\n", pos)
+        if nl == -1:
+            nl = total
+        payload = raw_bytes[pos:nl].decode("utf-8", errors="replace").strip()
+        pos = nl + 1
+
+        if not row_id or not payload:
+            continue
+        if payload[0] in ("{", "[", '"'):
+            try:
+                rows[row_id] = json.loads(payload)
+            except json.JSONDecodeError:
+                pass
+    return rows
+
+
+def _resolve_rsc_val(val: Any, rows: dict[str, Any]) -> Optional[str]:
+    if not isinstance(val, str):
+        return None
+    if val in ("$undefined", "$null", ""):
+        return None
+    if val.startswith("$") and len(val) > 1 and not val.startswith("$D") and not val.startswith("$L"):
+        ref = val[1:]
+        target = rows.get(ref)
+        if isinstance(target, str):
+            return target.strip() or None
+        return None
+    return val.strip() or None
+
+
+def extract_rsc_enrichment(html: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Extract ({weibo_id: full_text}, {weibo_id: image_desc}) from Next.js RSC flight chunks.
+
+    Enables retrieving untruncated post text and collapsed image descriptions directly from
+    feed list pages without hitting /weibo/<id> detail URLs (respecting robots.txt).
+    """
+    chunks = _NEXT_F_PUSH_RE.findall(html)
+    if not chunks:
+        return {}, {}
+
+    parts: list[str] = []
+    for raw in chunks:
+        try:
+            parts.append(json.loads(raw))
+        except json.JSONDecodeError:
+            continue
+    stream = "".join(parts)
+    if not stream:
+        return {}, {}
+
+    rows = _parse_rsc_flight_rows(stream)
+    texts: dict[str, str] = {}
+    image_descs: dict[str, str] = {}
+
+    # 1. Direct Weibo record objects (e.g. {"id": "5372...", "text": "..."})
+    for val in rows.values():
+        if isinstance(val, dict) and isinstance(val.get("id"), str) and isinstance(val.get("text"), str):
+            wid = val["id"].strip()
+            txt = _resolve_rsc_val(val["text"], rows)
+            if wid and txt and len(txt) > len(texts.get(wid, "")):
+                texts[wid] = txt
+
+    # 2. Walk React element trees to pair collapsible text blocks with ImagePlaceholder weiboId + description
+    def _walk(node: Any) -> Optional[str]:
+        """Walk RSC tree and return last seen collapsible text to pair with sibling weiboId."""
+        if isinstance(node, dict):
+            if "weiboId" in node and "description" in node:
+                wid = str(node.get("weiboId") or "").strip()
+                desc = _resolve_rsc_val(node.get("description"), rows)
+                if wid and desc:
+                    image_descs[wid] = desc
+                return None
+            if "collapsed" in node and "text" in node:
+                return _resolve_rsc_val(node.get("text"), rows)
+            for v in node.values():
+                _walk(v)
+            return None
+
+        if isinstance(node, list):
+            pending_text: Optional[str] = None
+            for item in node:
+                # Look for immediate sibling ImagePlaceholder dict inside ["$", "$L1a", null, {weiboId, description}]
+                if (
+                    isinstance(item, list)
+                    and len(item) >= 4
+                    and isinstance(item[3], dict)
+                    and "weiboId" in item[3]
+                    and "description" in item[3]
+                ):
+                    props = item[3]
+                    wid = str(props.get("weiboId") or "").strip()
+                    desc = _resolve_rsc_val(props.get("description"), rows)
+                    if wid and desc:
+                        image_descs[wid] = desc
+                    if wid and pending_text and len(pending_text) > len(texts.get(wid, "")):
+                        texts[wid] = pending_text
+                    pending_text = None
+                else:
+                    found_txt = _walk(item)
+                    if found_txt:
+                        pending_text = found_txt
+            return pending_text
+        return None
+
+    for val in rows.values():
+        if isinstance(val, list):
+            _walk(val)
+
+    return texts, image_descs
 
 
 @dataclass
@@ -157,17 +310,25 @@ def parse_html(html: str) -> HtmlNode:
 
 
 def _extract_pagination(root: HtmlNode) -> tuple[bool, int]:
-    """Return (has_next_page, max_page_seen) from <nav aria-label='分页导航'>."""
-    nav = root.find_first(tag="nav", attr_key="aria-label", attr_val="分页导航")
-    if nav is None:
+    """Return (has_next_page, max_page_seen) across all <nav aria-label='分页导航'> nodes.
+
+    Next.js App Router Suspense streaming emits both a fallback skeleton <nav> and a
+    resolved streamed <nav>; inspecting all matching <nav> elements ensures we never
+    stop early on the skeleton.
+    """
+    navs = root.find_all(tag="nav", attr_key="aria-label", attr_val="分页导航")
+    if not navs:
         return False, 1
-    has_next = nav.find_first(tag="a", attr_key="aria-label", attr_val="下一页") is not None
+    has_next = False
     max_page = 1
-    for a in nav.find_all(tag="a", attr_key="href"):
-        qs = parse_qs(urlparse(a.attrs["href"]).query)
-        for p in qs.get("page", []):
-            if p.isdigit():
-                max_page = max(max_page, int(p))
+    for nav in navs:
+        if nav.find_first(tag="a", attr_key="aria-label", attr_val="下一页") is not None:
+            has_next = True
+        for a in nav.find_all(tag="a", attr_key="href"):
+            qs = parse_qs(urlparse(a.attrs["href"]).query)
+            for p in qs.get("page", []):
+                if p.isdigit():
+                    max_page = max(max_page, int(p))
     return has_next, max_page
 
 
@@ -251,6 +412,7 @@ def parse_weibo_feed_html(html: str, base_url: str = BASE_URL) -> tuple[list[Doc
     """Parse a tombkeeper.io Weibo feed page HTML into Documents + pagination metadata."""
     root = parse_html(html)
     has_next, max_page = _extract_pagination(root)
+    rsc_texts, rsc_img_descs = extract_rsc_enrichment(html)
     docs: list[Document] = []
     fetched_ts = now_iso()
 
@@ -346,6 +508,28 @@ def parse_weibo_feed_html(html: str, base_url: str = BASE_URL) -> tuple[list[Doc
                     outer_img_has = outer_img_has or q_has_img
                     if q_desc:
                         outer_img_descs.append(f"（原博配图）{q_desc}")
+
+        # Enrich with untruncated text and collapsed image descriptions from Next.js RSC payload
+        rsc_full_body = rsc_texts.get(raw_id)
+        if rsc_full_body and (is_truncated or len(rsc_full_body) > len(body_text)):
+            body_text = rsc_full_body
+            is_truncated = False
+
+        rsc_main_img = rsc_img_descs.get(raw_id)
+        if rsc_main_img and rsc_main_img not in outer_img_descs:
+            outer_img_descs.append(rsc_main_img)
+            outer_img_has = True
+
+        if quoted_id:
+            rsc_q_body = rsc_texts.get(quoted_id)
+            if rsc_q_body and (not quoted_body or len(rsc_q_body) > len(quoted_body)):
+                quoted_body = rsc_q_body
+            rsc_q_img = rsc_img_descs.get(quoted_id)
+            if rsc_q_img:
+                tagged_q_img = f"（原博配图）{rsc_q_img}"
+                if tagged_q_img not in outer_img_descs and rsc_q_img not in outer_img_descs:
+                    outer_img_descs.append(tagged_q_img)
+                    outer_img_has = True
 
         url = urljoin(base_url, detail_href) if detail_href else f"{base_url}/weibo/{raw_id}"
         doc = Document(
@@ -575,13 +759,17 @@ class TombkeeperIOAdapter(SourceAdapter):
         start_date: str,
         end_date: str,
         max_pages: int = 20,
+        original_only: bool = False,
     ) -> list[Document]:
         """Fetch Weibo posts in [start_date, end_date] using feed list pages only (respects robots.txt)."""
         all_docs: list[Document] = []
         seen_ids: set[str] = set()
 
         for page in range(1, max_pages + 1):
-            qs = urlencode({"page": page, "startDate": start_date, "endDate": end_date})
+            params: dict[str, Any] = {"page": page, "startDate": start_date, "endDate": end_date}
+            if original_only:
+                params["isOriginal"] = "true"
+            qs = urlencode(params)
             url = f"{self.base_url}/?{qs}"
             html = self.fetch_html(url)
             page_docs, has_next, _ = parse_weibo_feed_html(html, base_url=self.base_url)
@@ -597,6 +785,65 @@ class TombkeeperIOAdapter(SourceAdapter):
                 break
 
         return all_docs
+
+    def fetch_articles_page_range(
+        self,
+        section: str = "wechat",
+        start_page: int = 1,
+        max_pages: int = 5,
+        fetch_full: bool = True,
+        existing_full_ids: Optional[set[str]] = None,
+    ) -> tuple[list[Document], int, bool]:
+        """Fetch a resumable page slice [start_page .. start_page+max_pages-1] of articles.
+
+        Returns (fetched_docs, next_page, has_more).
+        """
+        if section not in ("wechat", "baidu", "xfocus"):
+            raise ValueError(f"Unsupported article section: {section}")
+
+        summaries: list[Document] = []
+        seen_ids: set[str] = set()
+        last_page = start_page - 1
+        has_more = False
+
+        for page in range(start_page, start_page + max_pages):
+            url = f"{self.base_url}/{section}?page={page}"
+            html = self.fetch_html(url)
+            page_docs, has_next, _ = parse_article_list_html(html, section=section, base_url=self.base_url)
+            last_page = page
+            has_more = has_next
+            if not page_docs:
+                has_more = False
+                break
+            for doc in page_docs:
+                if doc.id not in seen_ids:
+                    seen_ids.add(doc.id)
+                    summaries.append(doc)
+            if not has_next:
+                break
+
+        if not fetch_full:
+            return summaries, last_page + 1, has_more
+
+        skip_ids = existing_full_ids or set()
+        full_docs: list[Document] = []
+        for idx, summary in enumerate(summaries, 1):
+            if summary.id in skip_ids:
+                continue
+            print(
+                f"[backfill] Fetching /{section} detail ({idx}/{len(summaries)}): {summary.title or summary.raw_id}",
+                flush=True,
+            )
+            detail_html = self.fetch_html(summary.url)
+            full_doc = parse_article_detail_html(
+                detail_html,
+                section=section,
+                raw_id=summary.raw_id,
+                url=summary.url,
+                fallback_doc=summary,
+            )
+            full_docs.append(full_doc)
+        return full_docs, last_page + 1, has_more
 
     def fetch_articles(
         self,

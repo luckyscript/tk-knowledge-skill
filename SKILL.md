@@ -24,26 +24,29 @@ description: Search, synthesize, and trace tombkeeper's (TK / @tombkeeper) histo
 - 根据索引定位对应的专题文档 `$KB_DIR/distilled/topics/<slug>.md` 并阅读核心论断与演进脉络。
 - **即使当前运行环境无法执行 Python，仅靠直接读取 `distilled/` 也能完成高质量回答。**
 
-### 第二步：调用 CLI 检索原始历史证据（Tier 1，零依赖 Python 标准库）
-当需要核实原话、查询冷门话题、按年份筛选或对比观点演进时，运行本技能自带的零依赖检索脚本（首次运行或数据更新后会自动在 2 秒内重建 `.cache/index.db`）：
+### 第二步：调用 CLI 检索原始历史证据（Tier 1 FTS5 / Tier 2 混合 RRF）
+当需要核实原话、查询冷门话题、按年份筛选或对比观点演进时，运行本技能自带的零依赖检索脚本（首次运行或数据更新后会自动在 2 秒内重建 `.cache/index.db`；若本地存在语义向量缓存且配置了 Embedding Key，会自动升级为 FTS5 + 向量 RRF 混合检索）：
 
 ```bash
-# 关键词混合检索（支持时间区间、来源、原创、信息密度筛选）
+# 关键词 / 混合语义检索（支持时间区间、来源、原创、信息密度、自动拉新）
 python3 scripts/query.py search "信息掌控" --limit 10
 python3 scripts/query.py search "安全 学习" --source wechat --limit 5
 python3 scripts/query.py search "AI" --from 2024-01-01 --original-only --min-score 3
+python3 scripts/query.py search "个人护城河" --semantic auto --auto-pull
 
-# 跨年份观点演进时间线
+# 跨年份观点演进时间线（覆盖 2003 焦点博客 ~ 2026 微博/公众号）
 python3 scripts/query.py timeline "AI" --per-year 3
 
 # 查看单条记录的完整上下文（含被转发原博与配图描述）
 python3 scripts/query.py show "weibo:5373107902611895"
 
-# 查看知识库当前覆盖范围与状态
+# 查看知识库覆盖范围、新鲜度与向量缓存状态
 python3 scripts/query.py stats
 ```
 
-> 提示：若一次检索返回 0 条，请将长句拆成 2–3 个核心实词重试（例如把“怎么避免被疗愈课程割韭菜”拆成 `疗愈` 或 `心理 课程`）。需要结构化数据时附加 `--json`。
+> 提示：
+> - 若输出中提示知识库已超过 24 小时未同步，可运行 `python3 scripts/query.py pull` 拉取 GitHub Actions 最新纯文本增量（或在命令加 `--auto-pull` / 设置 `TK_AUTO_PULL=1`）。
+> - 若一次检索返回 0 条，请将长句拆成 2–3 个核心实词重试。需要结构化数据时附加 `--json`。
 
 ### 第三步：核对上下文后再作答
 - 微博短评高度依赖被转发原博与配图文字描述。凡是准备重点引用的帖子，如搜索摘要被截断，务必先调用 `query.py show <id>` 核对完整上下文。

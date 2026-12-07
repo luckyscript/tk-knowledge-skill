@@ -115,3 +115,62 @@ def build_compile_topic_prompt(
             f"请基于以下素材，编写专题「{topic_name}」的首版蒸馏手册：\n\n{materials}"
         )
     return system_prompt, user_prompt
+
+
+def build_map_era_prompt(
+    topic_name: str,
+    era_label: str,
+    entries: list[tuple[Document, Optional[TagRecord]]],
+) -> tuple[str, str]:
+    """Map phase prompt: compress one chronological chunk of a large topic into a dense Era Digest."""
+    system_prompt = (
+        "你是 tombkeeper（TK）思想知识库的专题分期整理编辑。"
+        "请把同一主题下某一个时间段的原始素材压缩成高密度「阶段摘要」，供后续跨年代总编合并使用。\n\n"
+        "硬性要求：\n"
+        "1. 严禁丢弃溯源：每条观点、方法论或事实必须保留 `[YYYY-MM-DD | id]` 标记。\n"
+        "2. 精选保留该阶段最具代表性的 2-5 条原话（用 `>` 引用块并附 `[YYYY-MM-DD | id]` 与原链）。\n"
+        "3. 提炼该阶段 TK 对该话题的核心立场、反直觉判断与代表性案例，去除重复表达。\n"
+        "4. 直接输出精炼 Markdown，控制在 900 字以内。"
+    )
+    records_text: list[str] = []
+    for doc, tag in sorted(entries, key=lambda pair: pair[0].published_at):
+        snippet = doc.full_context
+        if len(snippet) > 1400:
+            snippet = snippet[:1400] + "\n...(节选)"
+        takeaway = f" | 预提炼：{tag.takeaway}" if (tag and tag.takeaway) else ""
+        records_text.append(
+            f"### [{doc.published_at} | {doc.id}] ({doc.source}{takeaway})\nURL: {doc.url}\n{snippet}"
+        )
+    user_prompt = (
+        f"专题：「{topic_name}」\n时间段：{era_label}（共 {len(entries)} 条素材）\n\n"
+        + "\n\n---\n\n".join(records_text)
+    )
+    return system_prompt, user_prompt
+
+
+def build_reduce_topic_prompt(
+    topic_name: str,
+    era_digests: list[tuple[str, str]],
+) -> tuple[str, str]:
+    """Reduce phase prompt: synthesize chronological Era Digests into the unified Topic Dossier."""
+    system_prompt = (
+        "你是 tombkeeper（TK）思想知识库的专题总主编。"
+        "请基于按时间排序的多份「阶段摘要」，综合编写一份跨年代、高密度、严格可溯源的完整专题手册。\n\n"
+        "硬性写作规范：\n"
+        "1. 严禁编造或篡改溯源标记：所有 `[YYYY-MM-DD | id]` 必须忠实沿用阶段摘要中出现的真实标记。\n"
+        "2. 合并不同阶段的重复观点，保留跨年代的演进、修正或一以贯之的第一性原理。\n"
+        "3. 区分原话（`>` 引用块）与归纳总结。\n"
+        "4. 必须包含以下五个二级标题：\n"
+        "   - `## 专题导览`（3-5 句话总览核心底层视角）\n"
+        "   - `## 核心方法论与第一性原理`（带 `[YYYY-MM-DD | id]`）\n"
+        "   - `## 关键观点与反直觉洞察`（带 `[YYYY-MM-DD | id]`）\n"
+        "   - `## 观点演进时间线`（按年代梳理各时期重点与变化）\n"
+        "   - `## 经典原话摘录`（跨年代精选 5-10 条最具代表性的原话及链接）\n"
+        "5. 第一行以 `# <专题名>` 开头，直接输出完整 Markdown。"
+    )
+    blocks = [f"## 阶段摘要：{label}\n\n{digest.strip()}" for label, digest in era_digests]
+    user_prompt = (
+        f"请综合以下 {len(era_digests)} 份按时间顺序排列的阶段摘要，生成专题「{topic_name}」的完整蒸馏手册：\n\n"
+        + "\n\n===\n\n".join(blocks)
+    )
+    return system_prompt, user_prompt

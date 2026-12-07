@@ -25,14 +25,18 @@ tk-knowledge-skill/
 │   ├── schema.py                   # 统一数据模型与 TK_KB_DIR 路径解析
 │   ├── storage.py                  # 纯文本真相源读写（JSONL + Markdown）
 │   ├── indexer.py                  # 本地派生 SQLite FTS5 索引（CJK 分词 + 指纹自愈）
-│   ├── query.py                    # Agent 检索 CLI（search / timeline / show / stats）
+│   ├── embeddings.py               # Tier 2 轻量语义向量索引（NumPy float16 / 纯标准库回退）
+│   ├── query.py                    # Agent 检索 CLI（FTS5+RRF / timeline / show / pull / 新鲜度检查）
 │   ├── sync_daily.py               # 每日增量同步与离线导入
-│   ├── prompts.py                  # 受控主题词表与两阶段蒸馏 Prompt
-│   ├── distill.py                  # 两阶段 LLM 蒸馏（OpenAI 兼容 & Gemini）
+│   ├── backfill.py                 # 断点续传历史回填（按月倒推微博 + 百度空间/焦点博客）
+│   ├── prompts.py                  # 受控主题词表与 Map-Reduce 分层蒸馏 Prompt
+│   ├── distill.py                  # 两阶段 + Map-Reduce 分层 LLM 蒸馏
 │   └── adapters/
 │       ├── base.py                 # 可插拔数据源抽象接口
-│       └── tombkeeper_io.py        # tombkeeper.io SSR HTML 零依赖解析器
-├── .github/workflows/daily-sync.yml
+│       └── tombkeeper_io.py        # tombkeeper.io SSR + Next.js RSC 零依赖解析器
+├── .github/workflows/
+│   ├── daily-sync.yml              # 每日 08:00 增量同步与蒸馏
+│   └── backfill-history.yml        # 历史回填工作流（支持手动按需或开关每日温和倒推）
 └── kb/                             # 本地知识库目录（也可外置到 ~/.tk-kb）
     ├── raw/                        # 原始归档（Git 追踪）
     ├── meta/                       # LLM 打标结果与同步状态（Git 追踪）
@@ -128,4 +132,38 @@ python3 scripts/distill.py --kb-dir ./kb --mode daily
 
    # 任意设备一键拉取 GitHub Actions 最新纯文本增量并秒级刷新本地 FTS5 索引
    python3 /path/to/tk-knowledge-skill/scripts/query.py pull
+
+   # 如希望超过 24 小时未同步时查询自动拉取（离线自动降级不报错）
+   export TK_AUTO_PULL=1
    ```
+
+---
+
+## 历史回填与 Tier 2 语义混合检索
+
+### 1. 历史数据回填（百度空间 / 焦点博客 / 历史微博按月倒推）
+- **GitHub Actions 一键回填**：进入 **Actions → Historical Backfill tombkeeper KB → Run workflow**：
+  - `target` 可选 `xfocus`（焦点博客 73 篇 / 15 页）、`baidu`（百度空间 164 篇 / 33 页）、`weibo`（按月倒推历史微博，默认 `original_only=true`）或 `all`；
+  - 如需每天北京时间 10:00 自动温和往前多回填 1 个月历史微博（直到 `stop_month` 自动停止），在仓库 Variables 添加 `TK_BACKFILL_ENABLED=true`（可选 `TK_BACKFILL_STOP_MONTH=2025-01`）。
+- **本地命令行回填**：
+  ```bash
+  python3 scripts/backfill.py --kb-dir ./kb --target xfocus --pages-per-run 15
+  python3 scripts/backfill.py --kb-dir ./kb --target baidu --pages-per-run 12
+  python3 scripts/backfill.py --kb-dir ./kb --target weibo --months 1 --stop-month 2025-01 --original-only
+  ```
+
+### 2. 开启 Tier 2 轻量语义混合检索（FTS5 + RRF）
+无需 Milvus / Chroma / `sqlite-vec`，本地增量缓存仅占几十 MB，支持百炼 `text-embedding-v3` 或任何 OpenAI 兼容 `/embeddings` 接口（如 Ollama 本地 `bge-m3`）：
+
+```bash
+export TK_EMBED_API_KEY="sk-..."          # 若与对话 Key 不同可单独指定（如普通百炼 Key）
+export TK_EMBED_BASE_URL="https://dashscope.aliyuncs.com/compatible-mode/v1"
+export TK_EMBED_MODEL="text-embedding-v3"
+export TK_EMBED_DIM=512
+
+# 增量生成高价值文档（value_score >= 3）的向量缓存到 kb/.cache/
+python3 scripts/embeddings.py --kb-dir ./kb --min-score 3
+
+# 之后 query.py search 会自动启用 FTS5 + 向量 RRF 融合排序
+python3 scripts/query.py search "如何建立个人不可替代性" --kb-dir ./kb
+```

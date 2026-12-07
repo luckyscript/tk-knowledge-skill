@@ -8,6 +8,7 @@ the disposable local .cache/index.db whenever source files change.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -20,15 +21,78 @@ from typing import Any, Optional
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from scripts.embeddings import LocalVectorStore, StdlibEmbeddingClient
 from scripts.indexer import (
     build_fts_query,
     build_relaxed_fts_query,
     ensure_index,
     open_readonly_db,
-    try_load_optional_vectors,
 )
-from scripts.schema import resolve_kb_dir
+from scripts.schema import CST, resolve_kb_dir
 from scripts.storage import KBStorage
+
+
+def check_freshness(storage: KBStorage, stale_hours: Optional[float] = None) -> dict[str, Any]:
+    """Check whether the local KB has gone stale compared to sync_state.json updated_at."""
+    if stale_hours is None:
+        env_val = os.environ.get("TK_STALE_HOURS", "").strip()
+        try:
+            stale_hours = float(env_val) if env_val else 24.0
+        except ValueError:
+            stale_hours = 24.0
+
+    state = storage.load_sync_state()
+    updated_str = state.get("updated_at")
+    if not updated_str:
+        return {
+            "is_stale": True,
+            "hours_since_sync": None,
+            "last_synced_at": None,
+            "stale_threshold_hours": stale_hours,
+        }
+
+    try:
+        last_dt = datetime.fromisoformat(updated_str)
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=CST)
+        delta_hours = round((datetime.now(CST) - last_dt).total_seconds() / 3600.0, 1)
+        return {
+            "is_stale": delta_hours > stale_hours,
+            "hours_since_sync": max(0.0, delta_hours),
+            "last_synced_at": updated_str,
+            "stale_threshold_hours": stale_hours,
+        }
+    except ValueError:
+        return {
+            "is_stale": True,
+            "hours_since_sync": None,
+            "last_synced_at": updated_str,
+            "stale_threshold_hours": stale_hours,
+        }
+
+
+def try_auto_pull(storage: KBStorage) -> dict[str, Any]:
+    """Best-effort git pull --ff-only when KB is stale; never raises on offline networks."""
+    fresh = check_freshness(storage)
+    if not fresh["is_stale"]:
+        return {"attempted": False, "reason": "fresh"}
+    git_cwd = storage.root if (storage.root / ".git").exists() else storage.root.parent
+    if not (git_cwd / ".git").exists():
+        return {"attempted": False, "reason": "not_a_git_repo"}
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(git_cwd), "pull", "--ff-only"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        if proc.returncode == 0:
+            ensure_index(storage)
+            return {"attempted": True, "ok": True, "output": proc.stdout.strip()}
+        return {"attempted": True, "ok": False, "error": (proc.stderr or proc.stdout).strip()}
+    except Exception as exc:
+        return {"attempted": True, "ok": False, "error": str(exc)}
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -71,6 +135,8 @@ def search_docs(
     min_score: int = 0,
     topic: Optional[str] = None,
     limit: int = 10,
+    semantic: str = "auto",
+    embed_query_fn: Optional[Any] = None,
 ) -> dict[str, Any]:
     conn = open_readonly_db(storage)
     try:
@@ -98,6 +164,7 @@ def search_docs(
         where_sql = (" AND " + " AND ".join(where_clauses)) if where_clauses else ""
         mode = "filter_only"
         rows: list[sqlite3.Row] = []
+        pool_limit = max(limit * 4, 40)
 
         if query.strip():
             fts_expr = build_fts_query(query, operator="AND")
@@ -111,13 +178,13 @@ def search_docs(
                 LIMIT ?
             """
             if fts_expr:
-                rows = conn.execute(sql, [fts_expr, *params, max(limit * 4, 40)]).fetchall()
+                rows = conn.execute(sql, [fts_expr, *params, pool_limit]).fetchall()
 
             if not rows:
                 relaxed_expr = build_relaxed_fts_query(query)
                 if relaxed_expr and relaxed_expr != fts_expr:
                     mode = "fts5_relaxed"
-                    rows = conn.execute(sql, [relaxed_expr, *params, max(limit * 4, 40)]).fetchall()
+                    rows = conn.execute(sql, [relaxed_expr, *params, pool_limit]).fetchall()
         else:
             sql = f"""
                 SELECT d.*, 0.0 AS bm25_score
@@ -128,25 +195,83 @@ def search_docs(
             """
             rows = conn.execute(sql, [*params, limit]).fetchall()
 
-        results: list[dict[str, Any]] = []
-        for idx, r in enumerate(rows):
-            item = _row_to_dict(r)
-            bm25 = float(item.pop("bm25_score", 0.0))
-            # SQLite bm25() returns negative scores where more negative = better match
-            relevance = -bm25 if bm25 < 0 else (1.0 / (idx + 1))
-            item["rank_score"] = round(relevance * _compute_boost(item), 4)
-            results.append(item)
+        # Optional Tier-2 semantic vector retrieval + Reciprocal Rank Fusion (RRF)
+        vec_store = LocalVectorStore(storage)
+        vec_available = vec_store.exists()
+        vec_ranks: dict[str, tuple[int, float]] = {}
+        semantic_used = False
 
-        if query.strip():
+        if query.strip() and semantic != "off" and vec_available:
+            q_vec: Optional[list[float]] = None
+            if embed_query_fn is not None:
+                q_vec = embed_query_fn(query)
+            else:
+                embed_client = StdlibEmbeddingClient()
+                if embed_client.is_configured():
+                    try:
+                        vecs = embed_client.embed_texts([query])
+                        q_vec = vecs[0] if vecs else None
+                    except Exception:
+                        if semantic == "on":
+                            raise
+            if q_vec:
+                semantic_used = True
+                for rank_idx, (doc_id, sim) in enumerate(vec_store.search(q_vec, top_k=pool_limit), 1):
+                    vec_ranks[doc_id] = (rank_idx, sim)
+
+        if semantic_used:
+            mode = f"hybrid_rrf({mode}+vec)"
+            fts_by_id: dict[str, tuple[int, dict[str, Any]]] = {}
+            for r_idx, r in enumerate(rows, 1):
+                item = _row_to_dict(r)
+                item.pop("bm25_score", None)
+                fts_by_id[item["id"]] = (r_idx, item)
+
+            # Fetch metadata for vector-only candidates that also satisfy SQL filters
+            missing_ids = [did for did in vec_ranks if did not in fts_by_id]
+            vec_only_items: dict[str, dict[str, Any]] = {}
+            if missing_ids:
+                placeholders = ",".join("?" for _ in missing_ids)
+                v_sql = f"SELECT d.* FROM docs d WHERE d.id IN ({placeholders}) {where_sql}"
+                for r in conn.execute(v_sql, [*missing_ids, *params]).fetchall():
+                    item = _row_to_dict(r)
+                    vec_only_items[item["id"]] = item
+
+            candidate_ids = set(fts_by_id.keys()) | set(vec_only_items.keys())
+            results = []
+            rrf_k = 60.0
+            for cid in candidate_ids:
+                item = fts_by_id[cid][1] if cid in fts_by_id else vec_only_items[cid]
+                score = 0.0
+                if cid in fts_by_id:
+                    score += 1.0 / (rrf_k + fts_by_id[cid][0])
+                if cid in vec_ranks:
+                    score += 1.0 / (rrf_k + vec_ranks[cid][0])
+                    item["semantic_sim"] = round(vec_ranks[cid][1], 4)
+                item["rank_score"] = round(score * _compute_boost(item), 6)
+                results.append(item)
             results.sort(key=lambda x: (x["rank_score"], x["published_at"]), reverse=True)
-        results = results[:limit]
+            results = results[:limit]
+        else:
+            results = []
+            for idx, r in enumerate(rows):
+                item = _row_to_dict(r)
+                bm25 = float(item.pop("bm25_score", 0.0))
+                # SQLite bm25() returns negative scores where more negative = better match
+                relevance = -bm25 if bm25 < 0 else (1.0 / (idx + 1))
+                item["rank_score"] = round(relevance * _compute_boost(item), 4)
+                results.append(item)
 
-        # Check optional Tier-2 vector availability for diagnostics
-        vec_available = try_load_optional_vectors(storage) is not None
+            if query.strip():
+                results.sort(key=lambda x: (x["rank_score"], x["published_at"]), reverse=True)
+            results = results[:limit]
+
         return {
             "query": query,
             "mode": mode,
             "semantic_cache_available": vec_available,
+            "semantic_used": semantic_used,
+            "freshness": check_freshness(storage),
             "total_returned": len(results),
             "results": results,
         }
@@ -228,6 +353,8 @@ def get_stats(storage: KBStorage) -> dict[str, Any]:
         "latest_published_at": date_range[1] if date_range else None,
         "top_topics": top_topics,
         "distilled_topic_files": distilled_topics,
+        "semantic_cache_available": LocalVectorStore(storage).exists(),
+        "freshness": check_freshness(storage),
         "sync_state": storage.load_sync_state(),
     }
 
@@ -238,6 +365,12 @@ def _truncate(text: str, max_len: int = 260) -> str:
 
 
 def _print_search_md(payload: dict[str, Any]) -> None:
+    fresh = payload.get("freshness") or {}
+    if fresh.get("is_stale") and fresh.get("hours_since_sync") is not None:
+        print(
+            f"> 提示：本地知识库距上次同步已过去 {fresh['hours_since_sync']} 小时，"
+            "可运行 `python3 scripts/query.py pull` 获取最新云端更新。\n"
+        )
     print(f"### 检索结果：`{payload['query']}`（模式：{payload['mode']}，命中 {payload['total_returned']} 条）\n")
     if not payload["results"]:
         print("_未找到匹配记录。可尝试拆短关键词、放宽日期筛选，或先查阅 `distilled/INDEX.md`。_")
@@ -304,11 +437,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Query the tombkeeper plain-text AI knowledge base.")
     parser.add_argument("--kb-dir", default=None, help="Knowledge base directory (default: $TK_KB_DIR or ./kb or ~/.tk-kb)")
     parser.add_argument("--json", action="store_true", default=False, help="Output structured JSON")
+    parser.add_argument(
+        "--auto-pull",
+        action="store_true",
+        default=False,
+        help="Automatically run git pull --ff-only before querying if KB is stale (or set TK_AUTO_PULL=1)",
+    )
 
-    # Allow passing --kb-dir and --json either before OR after the subcommand
+    # Allow passing --kb-dir, --json, and --auto-pull either before OR after the subcommand
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--kb-dir", default=argparse.SUPPRESS, help="Knowledge base directory")
     shared.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output structured JSON")
+    shared.add_argument("--auto-pull", action="store_true", default=argparse.SUPPRESS, help="Auto pull when stale")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -321,6 +461,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--min-score", type=int, default=0, help="Minimum distilled value_score (1-5)")
     p_search.add_argument("--topic", help="Filter by distilled topic name")
     p_search.add_argument("--limit", type=int, default=10, help="Max results to return")
+    p_search.add_argument(
+        "--semantic",
+        choices=["auto", "on", "off"],
+        default="auto",
+        help="Tier-2 vector + FTS5 RRF hybrid mode (default: auto when vector cache & key exist)",
+    )
 
     p_tl = sub.add_parser("timeline", parents=[shared], help="Show year-by-year historical highlights for a keyword/topic")
     p_tl.add_argument("query", nargs="?", default="", help="Search keywords")
@@ -349,6 +495,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     storage = KBStorage(resolve_kb_dir(args.kb_dir))
+
+    auto_pull = bool(args.auto_pull) or os.environ.get("TK_AUTO_PULL", "").strip().lower() in ("1", "true", "yes")
+    if auto_pull and args.command in ("search", "timeline", "show", "stats"):
+        try_auto_pull(storage)
 
     if args.command == "rebuild":
         info = ensure_index(storage, force=True)
@@ -393,6 +543,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"来源分布: {stats['by_source']}")
             print(f"时间跨度: {stats['earliest_published_at']} ~ {stats['latest_published_at']}")
             print(f"蒸馏专题: {len(stats['distilled_topic_files'])} 份 -> {', '.join(stats['distilled_topic_files']) or '暂无'}")
+            print(f"语义向量缓存: {'已就绪' if stats['semantic_cache_available'] else '未构建（纯 FTS5 模式）'}")
+            fresh = stats["freshness"]
+            if fresh.get("last_synced_at"):
+                status_txt = f"已过期（{fresh['hours_since_sync']}h 前）" if fresh["is_stale"] else f"新鲜（{fresh['hours_since_sync']}h 前）"
+                print(f"同步新鲜度: {status_txt}，上次同步 {fresh['last_synced_at']}")
         return 0
 
     if args.command == "search":
@@ -406,6 +561,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             min_score=args.min_score,
             topic=args.topic,
             limit=args.limit,
+            semantic=args.semantic,
         )
         if args.json:
             print(json.dumps(payload, ensure_ascii=False, indent=2))

@@ -17,6 +17,7 @@ class SourceAdapter(ABC):
         start_date: str,
         end_date: str,
         max_pages: int = 50,
+        original_only: bool = False,
     ) -> list[Document]:
         """Fetch Weibo posts in [start_date, end_date] (YYYY-MM-DD)."""
 

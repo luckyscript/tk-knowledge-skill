@@ -55,6 +55,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--start-date", help="Explicit Weibo start date YYYY-MM-DD (overrides --days)")
     parser.add_argument("--end-date", help="Explicit Weibo end date YYYY-MM-DD (default: today CST)")
     parser.add_argument("--max-weibo-pages", type=int, default=10, help="Max Weibo pages to fetch (5 posts/page)")
+    parser.add_argument("--original-only", action="store_true", help="Only fetch original Weibo posts (isOriginal=true)")
     parser.add_argument("--skip-weibo", action="store_true", help="Skip Weibo feed sync")
     parser.add_argument(
         "--articles",
@@ -93,13 +94,18 @@ def main(argv: Optional[list[str]] = None) -> int:
         start_date = args.start_date or (today - timedelta(days=max(0, args.days - 1))).isoformat()
 
         if not args.skip_weibo:
-            print(f"[sync] Fetching Weibo posts from {start_date} to {end_date} (max {args.max_weibo_pages} pages)...")
+            print(
+                f"[sync] Fetching Weibo posts from {start_date} to {end_date} "
+                f"(max {args.max_weibo_pages} pages, original_only={args.original_only})...",
+                flush=True,
+            )
             weibo_docs = adapter.fetch_weibo_range(
                 start_date=start_date,
                 end_date=end_date,
                 max_pages=args.max_weibo_pages,
+                original_only=args.original_only,
             )
-            print(f"[sync] Fetched {len(weibo_docs)} Weibo posts.")
+            print(f"[sync] Fetched {len(weibo_docs)} Weibo posts.", flush=True)
             fetched_docs.extend(weibo_docs)
             state["last_weibo_range"] = {"start_date": start_date, "end_date": end_date, "count": len(weibo_docs)}
 

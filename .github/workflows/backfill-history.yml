@@ -1,0 +1,150 @@
+name: Historical Backfill tombkeeper KB
+
+on:
+  schedule:
+    # Optional gentle daily backfill at 10:00 Asia/Shanghai (02:00 UTC).
+    # Only executes on schedule when Repository Variable TK_BACKFILL_ENABLED == 'true'.
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Archive target to backfill"
+        required: true
+        type: choice
+        default: "weibo"
+        options:
+          - weibo
+          - xfocus
+          - baidu
+          - wechat
+          - all
+      months:
+        description: "Number of historical Weibo months to step backward"
+        required: false
+        default: "1"
+      start_month:
+        description: "Optional override Weibo start month YYYY-MM (blank = resume cursor)"
+        required: false
+        default: ""
+      stop_month:
+        description: "Stop Weibo backfill after passing YYYY-MM (e.g. 2025-01 or 2010-05)"
+        required: false
+        default: "2025-01"
+      original_only:
+        description: "Only fetch original Weibo posts (isOriginal=true)"
+        required: false
+        type: boolean
+        default: true
+      pages_per_run:
+        description: "Pages per run for article sections (xfocus=15, baidu=33, wechat=14)"
+        required: false
+        default: "15"
+      distill_mode:
+        description: "Post-backfill distillation mode"
+        required: false
+        type: choice
+        default: "tag"
+        options:
+          - tag
+          - compile
+          - daily
+          - index-only
+          - skip
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tk-kb-daily-sync
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.TK_BACKFILL_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run resumable historical backfill
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+          TARGET: ${{ github.event.inputs.target || vars.TK_BACKFILL_TARGET || 'all' }}
+          MONTHS: ${{ github.event.inputs.months || '1' }}
+          START_MONTH: ${{ github.event.inputs.start_month || '' }}
+          STOP_MONTH: ${{ github.event.inputs.stop_month || vars.TK_BACKFILL_STOP_MONTH || '2025-01' }}
+          ORIGINAL_ONLY: ${{ github.event.inputs.original_only || 'true' }}
+          PAGES_PER_RUN: ${{ github.event.inputs.pages_per_run || '15' }}
+        run: |
+          ARGS=(--target "$TARGET" --months "$MONTHS" --stop-month "$STOP_MONTH" --pages-per-run "$PAGES_PER_RUN" --no-rebuild-index)
+          if [ -n "$START_MONTH" ]; then
+            ARGS+=(--start-month "$START_MONTH")
+          fi
+          if [ "$ORIGINAL_ONLY" = "true" ]; then
+            ARGS+=(--original-only)
+          else
+            ARGS+=(--all-posts)
+          fi
+          python3 scripts/backfill.py "${ARGS[@]}"
+
+      - name: Run Stage-1 tagging / distillation
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+          DISTILL_MODE: ${{ github.event.inputs.distill_mode || 'tag' }}
+          TK_LLM_PROVIDER: ${{ vars.TK_LLM_PROVIDER }}
+          TK_LLM_BASE_URL: ${{ vars.TK_LLM_BASE_URL }}
+          TK_LLM_API_KEY: ${{ secrets.TK_LLM_API_KEY }}
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          TK_LLM_MODEL_FAST: ${{ vars.TK_LLM_MODEL_FAST }}
+          TK_LLM_MODEL_STRONG: ${{ vars.TK_LLM_MODEL_STRONG }}
+        run: |
+          HAS_KEY="no"
+          if [ -n "$TK_LLM_API_KEY" ] || [ -n "$DASHSCOPE_API_KEY" ]; then
+            HAS_KEY="yes"
+          fi
+          if [ "$DISTILL_MODE" = "skip" ]; then
+            echo "Distillation skipped."
+          elif [ "$DISTILL_MODE" = "index-only" ] || [ "$HAS_KEY" = "no" ]; then
+            python3 scripts/distill.py --mode index-only
+          else
+            python3 scripts/distill.py --mode "$DISTILL_MODE"
+          fi
+
+      - name: Write GitHub Actions Job Summary
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+        run: |
+          {
+            echo "## tombkeeper KB Historical Backfill Summary"
+            echo ""
+            echo '```text'
+            python3 scripts/query.py stats
+            echo '```'
+            if [ -f kb/meta/backfill_state.json ]; then
+              echo "### Backfill Cursor"
+              echo '```json'
+              cat kb/meta/backfill_state.json
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit & push plain-text updates
+        run: |
+          git config user.name "tk-kb-bot"
+          git config user.email "tk-kb-bot@users.noreply.github.com"
+          git add kb/raw kb/meta kb/distilled
+          if git diff --cached --quiet; then
+            echo "No new backfill changes."
+          else
+            git commit -m "chore(kb): historical backfill $(date -u +'%Y-%m-%d')"
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "HEAD:${{ github.ref_name }}"
+          fi
