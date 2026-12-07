@@ -1,0 +1,2 @@
+{"id": "xfocus:29k5eTsDsDO", "value_score": 4, "topics": ["工程技术与架构"], "entities": ["胆机", "电子管功放", "东芝", "等离子电视", "负反馈电阻"], "takeaway": "记录自制2瓦纯甲类胆机过程，屏蔽降噪后声音优于电视自带音响。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T23:18:15+08:00"}
+{"id": "xfocus:FQ2MBx9hOw", "value_score": 3, "topics": ["网络安全与漏洞研究", "生活与消费防坑"], "entities": ["CF卡", "PCMCIA", "quack", "公安机关", "数据恢复"], "takeaway": "作者买二手CF卡恢复出疑似公安取证照片，提示存储卡数据残留风险。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T23:18:15+08:00"}

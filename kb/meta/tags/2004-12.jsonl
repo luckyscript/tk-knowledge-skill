@@ -1,0 +1,2 @@
+{"id": "xfocus:1QszH7t6y0S", "value_score": 4, "topics": ["其他", "社会观察与公共议题"], "entities": ["轻兵器", "剑鱼行动", "生死时速", "遥控干扰器", "抗爆桶"], "takeaway": "作者分析遥控干扰器与抗爆桶，指出干扰器可能触发有通信不引爆炸弹，抗爆桶未必防空心装药。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T23:21:53+08:00"}
+{"id": "xfocus:PuFNCEAHgh", "value_score": 4, "topics": ["社会观察与公共议题", "其他"], "entities": ["SARS", "沙林", "通风系统", "毒剂", "反应罐"], "takeaway": "作者认为微生物武器难个人繁育，化学制剂更现实，可借通风系统释放且部分原料易得。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T23:21:53+08:00"}

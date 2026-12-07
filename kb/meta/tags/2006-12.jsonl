@@ -1,0 +1,2 @@
+{"id": "xfocus:1HiiNpQ7akx", "value_score": 4, "topics": ["生活与消费防坑", "信息管理与阅读"], "entities": ["金枪鱼", "意大利面", "光明奶酪", "Barilla", "耗子精"], "takeaway": "记录用金枪鱼等制作焗意面并科普常见意面名称。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T23:18:15+08:00"}
+{"id": "xfocus:B5gQp8yvvt", "value_score": 4, "topics": ["经济商业与投资"], "entities": ["iPod", "Apple", "XBox", "PSP", "caoz"], "takeaway": "电子周边小公司可傍大款获利，但中国易被仿制难生存。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T23:18:15+08:00"}

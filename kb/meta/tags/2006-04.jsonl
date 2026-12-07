@@ -1,0 +1,2 @@
+{"id": "xfocus:2eczt8xa6mj", "value_score": 3, "topics": ["其他"], "entities": ["腊味豆腐", "老豆腐", "木耳", "香肠", "海米"], "takeaway": "豆腐不易入味，宜先调味再下豆腐，并用浓味原料和勾芡提升口感。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T23:18:50+08:00"}
+{"id": "xfocus:8FlE1QmDsd", "value_score": 4, "topics": ["网络安全与漏洞研究"], "entities": ["mrinfo.exe", "LockWorkStation", "Windows 2000 SP4", "Little Endian", "魙鋡"], "takeaway": "以mrinfo.exe溢出执行LockWorkStation锁屏，可直观演示缓冲区溢出。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T23:18:50+08:00"}
