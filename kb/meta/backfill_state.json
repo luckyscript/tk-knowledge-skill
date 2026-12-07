@@ -1,0 +1,26 @@
+{
+  "weibo": {
+    "next_month": "2026-10",
+    "stop_month": "2025-01",
+    "original_only": true,
+    "completed_months": [
+      "2026-11"
+    ],
+    "done": false
+  },
+  "articles": {
+    "baidu": {
+      "next_page": 1,
+      "done": false
+    },
+    "xfocus": {
+      "next_page": 1,
+      "done": false
+    },
+    "wechat": {
+      "next_page": 1,
+      "done": false
+    }
+  },
+  "updated_at": "2026-12-07T22:56:44+08:00"
+}

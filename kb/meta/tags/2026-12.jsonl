@@ -12,3 +12,4 @@
 {"id": "weibo:5373473675543208", "value_score": 3, "topics": ["社会观察与公共议题"], "entities": ["吉坑隧道", "破窗不是“自救壮举”", "情绪脱轨"], "takeaway": "大巴事故生还差异凸显主动逃生比被动等待更可靠，破窗自救不应被污名化为越界。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T13:27:47+08:00"}
 {"id": "weibo:5373529606325190", "value_score": 3, "topics": ["社会观察与公共议题", "思维模型与认知"], "entities": ["马少平THU", "东东枪"], "takeaway": "讨论以貌取人是否科学，博主称能从脸判断陕西血统，并质疑照片预测犯人研究的数据问题。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T20:34:16+08:00"}
 {"id": "weibo:5373560197481823", "value_score": 2, "topics": ["其他"], "entities": ["寝取的史官"], "takeaway": "转发称需图才能看懂，原博表达疑惑。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T20:34:16+08:00"}
+{"id": "weibo:5373602171454056", "value_score": 1, "topics": ["其他"], "entities": [], "takeaway": "作者因捡碎饼干被误夸素质高，解释不清的幽默日常。", "model": "qwen3.8-flash", "tagged_at": "2026-12-07T22:57:27+08:00"}
