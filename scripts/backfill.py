@@ -93,7 +93,7 @@ def run_weibo_backfill(
     start_month: Optional[str] = None,
     stop_month: Optional[str] = None,
     original_only: Optional[bool] = None,
-    max_pages_per_month: int = 60,
+    max_pages_per_month: int = 120,
 ) -> dict[str, Any]:
     w_state = state.setdefault(
         "weibo",
@@ -232,7 +232,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Include reposts when backfilling Weibo",
     )
-    parser.add_argument("--max-pages-per-month", type=int, default=60, help="Max pages per Weibo month (5 posts/page)")
+    parser.add_argument("--max-pages-per-month", type=int, default=120, help="Max pages per Weibo month (5 posts/page)")
     parser.add_argument("--pages-per-run", type=int, default=12, help="Pages per run for article sections")
     parser.add_argument("--reset-cursor", action="store_true", help="Reset article cursor to page 1")
     parser.add_argument("--min-delay", type=float, default=1.5)

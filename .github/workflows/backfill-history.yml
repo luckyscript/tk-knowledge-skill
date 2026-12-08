@@ -27,9 +27,9 @@ on:
         required: false
         default: ""
       stop_month:
-        description: "Stop Weibo backfill after passing YYYY-MM (e.g. 2025-01 or 2010-05)"
+        description: "Stop Weibo backfill after passing YYYY-MM (default: 2010-05 full archive)"
         required: false
-        default: "2025-01"
+        default: "2010-05"
       original_only:
         description: "Only fetch original Weibo posts (isOriginal=true)"
         required: false
@@ -80,8 +80,8 @@ jobs:
           TARGET: ${{ github.event.inputs.target || vars.TK_BACKFILL_TARGET || 'all' }}
           MONTHS: ${{ github.event.inputs.months || vars.TK_BACKFILL_MONTHS || '1' }}
           START_MONTH: ${{ github.event.inputs.start_month || '' }}
-          STOP_MONTH: ${{ github.event.inputs.stop_month || vars.TK_BACKFILL_STOP_MONTH || '2025-01' }}
-          ORIGINAL_ONLY: ${{ github.event.inputs.original_only || 'true' }}
+          STOP_MONTH: ${{ github.event.inputs.stop_month || vars.TK_BACKFILL_STOP_MONTH || '2010-05' }}
+          ORIGINAL_ONLY: ${{ github.event.inputs.original_only || vars.TK_BACKFILL_ORIGINAL_ONLY || 'true' }}
           PAGES_PER_RUN: ${{ github.event.inputs.pages_per_run || '15' }}
         run: |
           ARGS=(--target "$TARGET" --months "$MONTHS" --stop-month "$STOP_MONTH" --pages-per-run "$PAGES_PER_RUN" --no-rebuild-index)
