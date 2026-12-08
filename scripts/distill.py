@@ -218,6 +218,48 @@ def extract_json_array(raw_text: str) -> list[dict[str, Any]]:
     return parsed
 
 
+def _is_content_filter_error(exc: Exception) -> bool:
+    """Detect provider content-moderation rejections (e.g. Bailian data_inspection_failed)."""
+    msg = str(exc).lower()
+    markers = (
+        "data_inspection_failed",
+        "inappropriate content",
+        "content_filter",
+        "content_management_policy",
+        "prohibited_content",
+        "sensitive content",
+    )
+    return any(m in msg for m in markers)
+
+
+def _parse_stage1_reply(batch: list[Document], raw_reply: str, model: str) -> list[TagRecord]:
+    parsed = extract_json_array(raw_reply)
+    valid_ids = {d.id for d in batch}
+    now_ts = now_iso()
+    records: list[TagRecord] = []
+    for obj in parsed:
+        doc_id = str(obj.get("id", "")).strip()
+        if doc_id not in valid_ids:
+            continue
+        score = max(1, min(5, int(obj.get("value_score", 2))))
+        raw_topics = obj.get("topics") or ["其他"]
+        topics = [t for t in raw_topics if t in TOPIC_TAXONOMY] or ["其他"]
+        entities = [str(e).strip() for e in (obj.get("entities") or []) if str(e).strip()][:5]
+        takeaway = str(obj.get("takeaway", "")).strip()
+        records.append(
+            TagRecord(
+                id=doc_id,
+                value_score=score,
+                topics=topics,
+                entities=entities,
+                takeaway=takeaway,
+                model=model,
+                tagged_at=now_ts,
+            )
+        )
+    return records
+
+
 def run_stage1_tagging(
     storage: KBStorage,
     llm_fn: LLMCallable,
@@ -226,7 +268,13 @@ def run_stage1_tagging(
     limit: Optional[int] = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Tag all untagged documents in batches and persist to meta/tags/YYYY-MM.jsonl."""
+    """Tag all untagged documents in batches and persist incrementally to meta/tags/YYYY-MM.jsonl.
+
+    Resilient against provider content-moderation rejections (such as Alibaba Cloud Bailian's
+    `data_inspection_failed`): automatically bisects any failing batch to isolate only the
+    single triggering document, records a placeholder tag so raw text remains searchable and
+    is not retried endlessly, and flushes every completed batch to disk immediately.
+    """
     all_docs = list(storage.iter_documents())
     existing_tags = storage.load_all_tags()
     doc_month_map = {d.id: d.year_month for d in all_docs}
@@ -244,49 +292,65 @@ def run_stage1_tagging(
             "batches": (len(pending) + batch_size - 1) // batch_size if pending else 0,
             "estimated_input_chars": est_chars,
             "tagged_count": 0,
+            "filtered_ids": [],
             "new_high_value_topics": [],
         }
 
-    new_tags: list[TagRecord] = []
+    total_written = 0
     high_value_topics: set[str] = set()
+    filtered_ids: list[str] = []
+
+    def _tag_resilient(sub_batch: list[Document]) -> list[TagRecord]:
+        sys_p, usr_p = build_tag_prompt(sub_batch)
+        try:
+            raw_reply = llm_fn(sys_p, usr_p, model)
+            return _parse_stage1_reply(sub_batch, raw_reply, model)
+        except Exception as exc:
+            if not _is_content_filter_error(exc):
+                raise
+            if len(sub_batch) > 1:
+                mid = len(sub_batch) // 2
+                print(
+                    f"[distill:tag] Content filter hit on batch of {len(sub_batch)}; "
+                    f"bisecting into {mid} + {len(sub_batch) - mid}...",
+                    flush=True,
+                )
+                return _tag_resilient(sub_batch[:mid]) + _tag_resilient(sub_batch[mid:])
+            doc = sub_batch[0]
+            print(
+                f"[distill:tag] Skipping content-filtered doc {doc.id} (raw text preserved for FTS5 search).",
+                flush=True,
+            )
+            filtered_ids.append(doc.id)
+            return [
+                TagRecord(
+                    id=doc.id,
+                    value_score=2,
+                    topics=["其他"],
+                    entities=[],
+                    takeaway="[内容风控跳过自动打标，原文已完整保留可全文检索]",
+                    model=f"{model}:filtered",
+                    tagged_at=now_iso(),
+                )
+            ]
 
     total_batches = (len(pending) + batch_size - 1) // batch_size
     for b_idx, i in enumerate(range(0, len(pending), batch_size), 1):
         batch = pending[i : i + batch_size]
         print(f"[distill:tag] Batch {b_idx}/{total_batches} ({len(batch)} docs) via {model}...", flush=True)
-        sys_p, usr_p = build_tag_prompt(batch)
-        raw_reply = llm_fn(sys_p, usr_p, model)
-        parsed = extract_json_array(raw_reply)
-        valid_ids = {d.id for d in batch}
-        now_ts = now_iso()
+        batch_records = _tag_resilient(batch)
+        if batch_records:
+            # Flush every batch immediately so progress is never lost
+            total_written += storage.upsert_tags(batch_records, doc_month_map)
+            for rec in batch_records:
+                if rec.value_score >= 4:
+                    high_value_topics.update(rec.topics)
 
-        for obj in parsed:
-            doc_id = str(obj.get("id", "")).strip()
-            if doc_id not in valid_ids:
-                continue
-            score = max(1, min(5, int(obj.get("value_score", 2))))
-            raw_topics = obj.get("topics") or ["其他"]
-            topics = [t for t in raw_topics if t in TOPIC_TAXONOMY] or ["其他"]
-            entities = [str(e).strip() for e in (obj.get("entities") or []) if str(e).strip()][:5]
-            takeaway = str(obj.get("takeaway", "")).strip()
-            rec = TagRecord(
-                id=doc_id,
-                value_score=score,
-                topics=topics,
-                entities=entities,
-                takeaway=takeaway,
-                model=model,
-                tagged_at=now_ts,
-            )
-            new_tags.append(rec)
-            if score >= 4:
-                high_value_topics.update(topics)
-
-    written = storage.upsert_tags(new_tags, doc_month_map)
     return {
         "dry_run": False,
         "pending_count": len(pending),
-        "tagged_count": written,
+        "tagged_count": total_written,
+        "filtered_ids": filtered_ids,
         "new_high_value_topics": sorted(high_value_topics),
     }
 
@@ -350,6 +414,7 @@ def run_stage2_compile(
                 by_topic.setdefault(t, []).append((doc, tag))
 
     compiled_files: list[str] = []
+    skipped_filtered_topics: list[str] = []
     plan_summary: dict[str, Any] = {}
     mapper_model = map_model or model
 
@@ -376,44 +441,67 @@ def run_stage2_compile(
         slug = topic_to_slug(topic_name)
         out_path = storage.topics_dir / f"{slug}.md"
 
-        if use_map_reduce:
-            era_dir = storage.meta_dir / "era_digests" / slug
-            era_dir.mkdir(parents=True, exist_ok=True)
-            chunks = _partition_chronological_chunks(selected, chunk_size=chunk_size)
-            era_digests: list[tuple[str, str]] = []
-            for idx, (era_label, chunk_entries) in enumerate(chunks, 1):
-                cache_key = _chunk_cache_key(chunk_entries)
-                cache_file = era_dir / f"{idx:02d}_{cache_key}.md"
-                if cache_file.exists():
-                    print(
-                        f"[distill:map] Topic '{topic_name}' era {idx}/{len(chunks)} ({era_label}) [cache hit]",
-                        flush=True,
-                    )
-                    digest_md = cache_file.read_text(encoding="utf-8").strip()
-                else:
-                    print(
-                        f"[distill:map] Topic '{topic_name}' era {idx}/{len(chunks)} ({era_label}, {len(chunk_entries)} docs) via {mapper_model}...",
-                        flush=True,
-                    )
-                    m_sys, m_usr = build_map_era_prompt(topic_name, era_label, chunk_entries)
-                    digest_md = llm_fn(m_sys, m_usr, mapper_model).strip()
-                    cache_file.write_text(digest_md + "\n", encoding="utf-8")
-                era_digests.append((era_label, digest_md))
+        try:
+            if use_map_reduce:
+                era_dir = storage.meta_dir / "era_digests" / slug
+                era_dir.mkdir(parents=True, exist_ok=True)
+                chunks = _partition_chronological_chunks(selected, chunk_size=chunk_size)
+                era_digests: list[tuple[str, str]] = []
+                for idx, (era_label, chunk_entries) in enumerate(chunks, 1):
+                    cache_key = _chunk_cache_key(chunk_entries)
+                    cache_file = era_dir / f"{idx:02d}_{cache_key}.md"
+                    if cache_file.exists():
+                        print(
+                            f"[distill:map] Topic '{topic_name}' era {idx}/{len(chunks)} ({era_label}) [cache hit]",
+                            flush=True,
+                        )
+                        digest_md = cache_file.read_text(encoding="utf-8").strip()
+                    else:
+                        print(
+                            f"[distill:map] Topic '{topic_name}' era {idx}/{len(chunks)} ({era_label}, {len(chunk_entries)} docs) via {mapper_model}...",
+                            flush=True,
+                        )
+                        m_sys, m_usr = build_map_era_prompt(topic_name, era_label, chunk_entries)
+                        try:
+                            digest_md = llm_fn(m_sys, m_usr, mapper_model).strip()
+                            cache_file.write_text(digest_md + "\n", encoding="utf-8")
+                        except Exception as map_exc:
+                            if _is_content_filter_error(map_exc):
+                                print(
+                                    f"[distill:map] Content filter skipped era '{era_label}' for '{topic_name}'; continuing.",
+                                    flush=True,
+                                )
+                                continue
+                            raise
+                    era_digests.append((era_label, digest_md))
 
-            print(
-                f"[distill:reduce] Topic '{topic_name}' synthesizing {len(era_digests)} era digests via {model}...",
-                flush=True,
-            )
-            r_sys, r_usr = build_reduce_topic_prompt(topic_name, era_digests)
-            markdown = llm_fn(r_sys, r_usr, model).strip()
-        else:
-            existing_md = out_path.read_text(encoding="utf-8") if (incremental and out_path.exists()) else None
-            print(
-                f"[distill:compile] Topic '{topic_name}' ({len(selected)} docs, incremental={bool(existing_md)}) via {model}...",
-                flush=True,
-            )
-            sys_p, usr_p = build_compile_topic_prompt(topic_name, selected, existing_markdown=existing_md)
-            markdown = llm_fn(sys_p, usr_p, model).strip()
+                if not era_digests:
+                    skipped_filtered_topics.append(topic_name)
+                    continue
+
+                print(
+                    f"[distill:reduce] Topic '{topic_name}' synthesizing {len(era_digests)} era digests via {model}...",
+                    flush=True,
+                )
+                r_sys, r_usr = build_reduce_topic_prompt(topic_name, era_digests)
+                markdown = llm_fn(r_sys, r_usr, model).strip()
+            else:
+                existing_md = out_path.read_text(encoding="utf-8") if (incremental and out_path.exists()) else None
+                print(
+                    f"[distill:compile] Topic '{topic_name}' ({len(selected)} docs, incremental={bool(existing_md)}) via {model}...",
+                    flush=True,
+                )
+                sys_p, usr_p = build_compile_topic_prompt(topic_name, selected, existing_markdown=existing_md)
+                markdown = llm_fn(sys_p, usr_p, model).strip()
+        except Exception as exc:
+            if _is_content_filter_error(exc):
+                print(
+                    f"[distill:compile] Content filter skipped topic '{topic_name}'; preserving existing file and continuing.",
+                    flush=True,
+                )
+                skipped_filtered_topics.append(topic_name)
+                continue
+            raise
 
         if not markdown.startswith("#"):
             markdown = f"# {topic_name}\n\n" + markdown
@@ -427,6 +515,7 @@ def run_stage2_compile(
         "dry_run": dry_run,
         "topics_matched": plan_summary,
         "compiled_files": compiled_files,
+        "skipped_filtered_topics": skipped_filtered_topics,
     }
 
 

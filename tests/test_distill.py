@@ -152,6 +152,74 @@ class TestDistillPipeline(unittest.TestCase):
         self.assertEqual(parsed[0]["id"], "weibo:w1")
         self.assertEqual(parsed[0]["value_score"], 4)
 
+    def test_content_filter_bisect_isolation(self) -> None:
+        self.storage.upsert_documents(
+            [
+                Document(
+                    id="weibo:ok1",
+                    source="weibo",
+                    published_at="2026-10-01 10:00",
+                    body="正常的技术讨论",
+                    url="https://tombkeeper.io/weibo/ok1",
+                ),
+                Document(
+                    id="weibo:sensitive",
+                    source="weibo",
+                    published_at="2026-10-02 10:00",
+                    body="TRIGGER_FILTER_KEYWORD 触发风控的帖子",
+                    url="https://tombkeeper.io/weibo/sensitive",
+                ),
+                Document(
+                    id="weibo:ok2",
+                    source="weibo",
+                    published_at="2026-10-03 10:00",
+                    body="正常的阅读心得",
+                    url="https://tombkeeper.io/weibo/ok2",
+                ),
+            ]
+        )
+
+        def filtering_llm(sys_p: str, usr_p: str, model: str) -> str:
+            if "TRIGGER_FILTER_KEYWORD" in usr_p:
+                raise RuntimeError(
+                    'LLM API (bailian) error 400: {"error":{"code":"data_inspection_failed","message":"Input text data may contain inappropriate content."}}'
+                )
+            # Parse doc IDs requested in user prompt and return valid tags
+            ids = []
+            for candidate in ("wechat:art1", "weibo:w1", "weibo:ok1", "weibo:ok2"):
+                if f'"{candidate}"' in usr_p:
+                    ids.append(candidate)
+            return json.dumps(
+                [
+                    {
+                        "id": cid,
+                        "value_score": 4,
+                        "topics": ["思维模型与认知"],
+                        "entities": [],
+                        "takeaway": f"提炼 {cid}",
+                    }
+                    for cid in ids
+                ],
+                ensure_ascii=False,
+            )
+
+        res = run_stage1_tagging(self.storage, llm_fn=filtering_llm, model="qwen3.8-flash", batch_size=5)
+        self.assertEqual(res["filtered_ids"], ["weibo:sensitive"])
+        self.assertEqual(res["tagged_count"], 5)
+
+        tags = self.storage.load_all_tags()
+        self.assertEqual(tags["weibo:sensitive"].model, "qwen3.8-flash:filtered")
+        self.assertEqual(tags["weibo:ok1"].value_score, 4)
+        self.assertEqual(tags["weibo:ok2"].value_score, 4)
+
+        # Stage-2 compile also skips content-filtered topics gracefully without crashing
+        def always_filter_compile(sys_p: str, usr_p: str, model: str) -> str:
+            raise RuntimeError('LLM API (bailian) error 400: {"error":{"code":"data_inspection_failed"}}')
+
+        c_res = run_stage2_compile(self.storage, llm_fn=always_filter_compile, model="qwen4-max")
+        self.assertEqual(c_res["compiled_files"], [])
+        self.assertIn("思维模型与认知", c_res["skipped_filtered_topics"])
+
 
 if __name__ == "__main__":
     unittest.main()
