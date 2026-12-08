@@ -2,9 +2,9 @@ name: Historical Backfill tombkeeper KB
 
 on:
   schedule:
-    # Optional gentle daily backfill at 10:00 Asia/Shanghai (02:00 UTC).
-    # Only executes on schedule when Repository Variable TK_BACKFILL_ENABLED == 'true'.
-    - cron: "0 2 * * *"
+    # Run every 30 minutes when Repository Variable TK_BACKFILL_ENABLED == 'true'.
+    # Automatically becomes a fast no-op once all targets reach stop_month / done=true.
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       target:
@@ -78,7 +78,7 @@ jobs:
         env:
           TK_KB_DIR: ${{ github.workspace }}/kb
           TARGET: ${{ github.event.inputs.target || vars.TK_BACKFILL_TARGET || 'all' }}
-          MONTHS: ${{ github.event.inputs.months || '1' }}
+          MONTHS: ${{ github.event.inputs.months || vars.TK_BACKFILL_MONTHS || '1' }}
           START_MONTH: ${{ github.event.inputs.start_month || '' }}
           STOP_MONTH: ${{ github.event.inputs.stop_month || vars.TK_BACKFILL_STOP_MONTH || '2025-01' }}
           ORIGINAL_ONLY: ${{ github.event.inputs.original_only || 'true' }}
@@ -98,7 +98,7 @@ jobs:
       - name: Run Stage-1 tagging / distillation
         env:
           TK_KB_DIR: ${{ github.workspace }}/kb
-          DISTILL_MODE: ${{ github.event.inputs.distill_mode || 'tag' }}
+          DISTILL_MODE: ${{ github.event.inputs.distill_mode || vars.TK_BACKFILL_DISTILL_MODE || 'tag' }}
           TK_LLM_PROVIDER: ${{ vars.TK_LLM_PROVIDER }}
           TK_LLM_BASE_URL: ${{ vars.TK_LLM_BASE_URL }}
           TK_LLM_API_KEY: ${{ secrets.TK_LLM_API_KEY }}
