@@ -1,0 +1,2 @@
+{"id": "baidu:20wAnzkn6sm", "value_score": 4, "topics": ["工程技术与架构", "医学与健康"], "entities": ["格斗刀", "血槽", "负压", "气胸", "气体栓塞"], "takeaway": "分析格斗刀血槽可能用于消除拔刀负压、增强强度、促进失血及气胸，并指出部分假说未验证。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:19:38+08:00"}
+{"id": "baidu:NIhGHSoCPa", "value_score": 2, "topics": ["其他"], "entities": ["天鹅杯业余主持人大赛", "ICBM", "American Beauty", "罗京", "刘景治"], "takeaway": "回忆2000年参加业余主持人大赛经历，展示当年海选、笔试、播音问答与颁奖过程。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:19:38+08:00"}

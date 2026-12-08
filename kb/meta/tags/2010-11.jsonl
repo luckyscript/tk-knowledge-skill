@@ -1,0 +1,2 @@
+{"id": "baidu:15Ttq3vtJmH", "value_score": 4, "topics": ["经济商业与投资"], "entities": ["Adobe", "Apple", "Flash", "WePay", "PayPal"], "takeaway": "通过Adobe爱心广告与WePay冰块事件，展示商业竞争可更艺术，也折射开放选择与平台控制之争。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:17:34+08:00"}
+{"id": "baidu:1iY6dOVi2oZ", "value_score": 4, "topics": ["社会观察与公共议题", "经济商业与投资"], "entities": ["360", "腾讯", "QQ", "SNS", "日俄战争"], "takeaway": "3Q大战中民意易被公关塑造，QQ刚需使腾讯占优，用户因不懂技术而凭情绪站队。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:18:13+08:00"}

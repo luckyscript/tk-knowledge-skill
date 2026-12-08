@@ -1,0 +1,1 @@
+{"id": "baidu:ppkBEpAgMl", "value_score": 4, "topics": ["网络安全与漏洞研究"], "entities": ["MS08-030", "BinDiff", "NSFocus", "SABRE", "IE 6"], "takeaway": "作者称MS08-030补丁与原文件无差异，并回忆微软补丁漏洞回归等安全八卦案例。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:21:44+08:00"}

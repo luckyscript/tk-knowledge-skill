@@ -1,0 +1,2 @@
+{"id": "baidu:1UZkxUAphnv", "value_score": 4, "topics": ["生活与消费防坑"], "entities": ["钢化玻璃", "安全锤", "钨钢", "氧化锆陶瓷", "十万个为什么"], "takeaway": "新公交钢化玻璃需用尖锐硬物破窗，廉价安全锤可能失效，随身高硬度撞击头更可靠。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:18:58+08:00"}
+{"id": "baidu:NlCTFZ66xB", "value_score": 4, "topics": ["网络安全与漏洞研究"], "entities": ["Microsoft", "MS06-001", "Office", "Windows", "系统库"], "takeaway": "微软可能因修复成本高、触发面小而不认定某些系统库设计缺陷为漏洞。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:18:58+08:00"}

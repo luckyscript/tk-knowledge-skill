@@ -1,0 +1,1 @@
+{"id": "baidu:2lL80FWjHt3", "value_score": 4, "topics": ["网络安全与漏洞研究"], "entities": ["Microsoft Research", "Heapspray", "NSFOCUS EPS", "Matrix", "xKungfoo"], "takeaway": "底层统计行为分析可检测拦截浏览器及文档中的堆喷射攻击，检出率优于部分杀毒软件。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:18:58+08:00"}

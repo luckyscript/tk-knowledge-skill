@@ -1,0 +1,4 @@
+{"id": "baidu:11V4AHxdWEp", "value_score": 4, "topics": ["医学与健康", "生活与消费防坑"], "entities": ["胃溃疡", "二甲双胍", "幽门螺杆菌", "诺贝尔医学奖", "糖尿病"], "takeaway": "胃溃疡多可根治，患者应主动检测幽门螺杆菌并警惕利益驱动导致的过度治疗。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:18:13+08:00"}
+{"id": "baidu:1fyuA86JiW", "value_score": 1, "topics": ["其他"], "entities": ["小P", "宠物推子"], "takeaway": "作者记录给宠物小P剃毛的日常经历和工具使用感受。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:18:13+08:00"}
+{"id": "baidu:1lkA04Q5Z3M", "value_score": 4, "topics": ["网络安全与漏洞研究", "生活与消费防坑"], "entities": ["RFID", "公交卡", "屏蔽套", "CNCERT", "Enemy of the State"], "takeaway": "RFID公交卡可被隐蔽非接触盗刷，屏蔽套是简单可行的防护方案。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:18:13+08:00"}
+{"id": "baidu:mhoBq3F9IE", "value_score": 4, "topics": ["工程技术与架构", "生活与消费防坑"], "entities": ["Champtek SD100", "条码枪", "CCD电路板", "焊点", "铜丝"], "takeaway": "SD100条码枪常见故障源于CCD板点焊开焊，可用铜丝穿过过孔重新焊接修复。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:18:13+08:00"}
