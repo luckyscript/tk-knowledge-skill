@@ -18,7 +18,7 @@ from scripts.distill import (
     run_stage1_tagging,
     run_stage2_compile,
 )
-from scripts.schema import Document
+from scripts.schema import Document, TagRecord
 from scripts.storage import KBStorage
 
 
@@ -219,6 +219,47 @@ class TestDistillPipeline(unittest.TestCase):
         c_res = run_stage2_compile(self.storage, llm_fn=always_filter_compile, model="qwen4-max")
         self.assertEqual(c_res["compiled_files"], [])
         self.assertIn("思维模型与认知", c_res["skipped_filtered_topics"])
+
+    def test_incremental_compile_only_sends_new_docs(self) -> None:
+        # Pre-seed an existing topic file + 2 old docs + 1 new doc
+        self.storage.ensure_dirs()
+        topic_path = self.storage.topics_dir / "ai-llm.md"
+        topic_path.write_text("# AI与大模型\n\n## 专题导览\n旧版导览。\n", encoding="utf-8")
+        self.storage.upsert_documents(
+            [
+                Document(id="weibo:old1", source="weibo", published_at="2025-01-01 10:00", body="OLD_DOC_MARKER_1", url="https://tombkeeper.io/weibo/old1"),
+                Document(id="weibo:old2", source="weibo", published_at="2025-02-01 10:00", body="OLD_DOC_MARKER_2", url="https://tombkeeper.io/weibo/old2"),
+                Document(id="weibo:new1", source="weibo", published_at="2026-12-09 10:00", body="NEW_DOC_MARKER_1", url="https://tombkeeper.io/weibo/new1"),
+            ]
+        )
+        self.storage.upsert_tags(
+            [
+                TagRecord(id="weibo:old1", value_score=5, topics=["AI与大模型"], takeaway="旧观点1"),
+                TagRecord(id="weibo:old2", value_score=5, topics=["AI与大模型"], takeaway="旧观点2"),
+                TagRecord(id="weibo:new1", value_score=5, topics=["AI与大模型"], takeaway="今日新观点"),
+            ],
+            {"weibo:old1": "2025-01", "weibo:old2": "2025-02", "weibo:new1": "2026-12"},
+        )
+
+        seen_prompts: list[str] = []
+
+        def capture_llm(sys_p: str, usr_p: str, model: str) -> str:
+            seen_prompts.append(usr_p)
+            return "# AI与大模型\n\n## 专题导览\n已融合新观点 [2026-12-09 | weibo:new1]。\n"
+
+        res = run_stage2_compile(
+            self.storage,
+            llm_fn=capture_llm,
+            model="qwen4-max",
+            target_topics=["AI与大模型"],
+            incremental=True,
+            only_doc_ids={"weibo:new1"},
+        )
+        self.assertEqual(res["topics_matched"]["AI与大模型"]["entries"], 1)
+        self.assertEqual(len(seen_prompts), 1)
+        self.assertIn("NEW_DOC_MARKER_1", seen_prompts[0])
+        self.assertNotIn("OLD_DOC_MARKER_1", seen_prompts[0])
+        self.assertNotIn("OLD_DOC_MARKER_2", seen_prompts[0])
 
 
 if __name__ == "__main__":

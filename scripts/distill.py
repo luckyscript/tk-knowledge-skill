@@ -98,7 +98,7 @@ class StdlibLLMClient:
         base_url: Optional[str] = None,
         fast_model: Optional[str] = None,
         strong_model: Optional[str] = None,
-        timeout: int = 180,
+        timeout: int = 300,
     ) -> None:
         self.provider = _normalize_provider(provider or os.environ.get("TK_LLM_PROVIDER"))
         preset = PROVIDER_PRESETS.get(self.provider, PROVIDER_PRESETS["openai"])
@@ -169,10 +169,10 @@ class StdlibLLMClient:
                     time.sleep(2.5 * (2**attempt))
                     continue
                 raise last_err from exc
-            except URLError as exc:
-                last_err = RuntimeError(f"LLM API ({self.provider}) network error: {exc}")
+            except (URLError, TimeoutError) as exc:
+                last_err = RuntimeError(f"LLM API ({self.provider}) network/timeout error: {exc}")
                 if attempt + 1 < retries:
-                    time.sleep(2.0 * (2**attempt))
+                    time.sleep(3.0 * (2**attempt))
                     continue
                 raise last_err from exc
         assert last_err is not None
@@ -387,6 +387,7 @@ def run_stage2_compile(
     min_score: int = 4,
     max_entries_per_topic: int = 160,
     incremental: bool = False,
+    only_doc_ids: Optional[set[str]] = None,
     dry_run: bool = False,
     map_model: Optional[str] = None,
     map_reduce_threshold: int = 25,
@@ -430,16 +431,24 @@ def run_stage2_compile(
             reverse=True,
         )
         selected = entries[:max_entries_per_topic]
-        use_map_reduce = (not incremental) and len(selected) > map_reduce_threshold
+        slug = topic_to_slug(topic_name)
+        out_path = storage.topics_dir / f"{slug}.md"
+        has_existing = out_path.exists()
+
+        # In incremental mode with an existing dossier, only feed the newly added docs
+        # rather than re-sending 100+ historical documents on every daily run.
+        if incremental and has_existing and only_doc_ids is not None:
+            selected = [pair for pair in selected if pair[0].id in only_doc_ids]
+            if not selected:
+                continue
+
+        use_map_reduce = (not (incremental and has_existing)) and len(selected) > map_reduce_threshold
         plan_summary[topic_name] = {
             "entries": len(selected),
-            "strategy": "map_reduce" if use_map_reduce else ("incremental" if incremental else "direct"),
+            "strategy": "map_reduce" if use_map_reduce else ("incremental" if (incremental and has_existing) else "direct"),
         }
         if dry_run:
             continue
-
-        slug = topic_to_slug(topic_name)
-        out_path = storage.topics_dir / f"{slug}.md"
 
         try:
             if use_map_reduce:
@@ -704,7 +713,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             target_topics=hit_topics,
             min_score=args.min_score,
             incremental=True,
+            only_doc_ids=set(newly_tagged),
             dry_run=False,
+            map_model=client.fast_model,
+            map_reduce_threshold=args.map_threshold,
+            chunk_size=args.chunk_size,
         )
 
     digest_path = append_daily_digest(storage, newly_tagged) if not args.dry_run else None
