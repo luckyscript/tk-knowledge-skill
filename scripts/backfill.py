@@ -57,14 +57,14 @@ def default_start_weibo_month() -> str:
     return prev_month(f"{today.year:04d}-{today.month:02d}")
 
 
-def load_backfill_state(storage: KBStorage) -> dict[str, Any]:
-    path = storage.meta_dir / "backfill_state.json"
+def load_backfill_state(storage: KBStorage, state_filename: str = "backfill_state.json") -> dict[str, Any]:
+    path = storage.meta_dir / state_filename
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
     return {
         "weibo": {
             "next_month": default_start_weibo_month(),
-            "stop_month": "2025-01",
+            "stop_month": "2010-05",
             "original_only": True,
             "completed_months": [],
             "done": False,
@@ -77,10 +77,12 @@ def load_backfill_state(storage: KBStorage) -> dict[str, Any]:
     }
 
 
-def save_backfill_state(storage: KBStorage, state: dict[str, Any]) -> Path:
+def save_backfill_state(
+    storage: KBStorage, state: dict[str, Any], state_filename: str = "backfill_state.json"
+) -> Path:
     storage.ensure_dirs()
     state["updated_at"] = now_iso()
-    path = storage.meta_dir / "backfill_state.json"
+    path = storage.meta_dir / state_filename
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
 
@@ -94,6 +96,7 @@ def run_weibo_backfill(
     stop_month: Optional[str] = None,
     original_only: Optional[bool] = None,
     max_pages_per_month: int = 120,
+    state_filename: str = "backfill_state.json",
 ) -> dict[str, Any]:
     w_state = state.setdefault(
         "weibo",
@@ -149,7 +152,7 @@ def run_weibo_backfill(
         w_state["next_month"] = nxt
         if nxt < target_stop or nxt < EARLIEST_WEIBO_MONTH:
             w_state["done"] = True
-        save_backfill_state(storage, state)
+        save_backfill_state(storage, state, state_filename=state_filename)
 
     return {
         "processed_months": processed,
@@ -167,6 +170,7 @@ def run_article_backfill(
     section: str,
     pages_per_run: int = 10,
     reset: bool = False,
+    state_filename: str = "backfill_state.json",
 ) -> dict[str, Any]:
     a_state = state.setdefault("articles", {}).setdefault(section, {"next_page": 1, "done": False})
     if reset:
@@ -196,7 +200,7 @@ def run_article_backfill(
     upsert_stats = storage.upsert_documents(docs)
     a_state["next_page"] = next_page
     a_state["done"] = not has_more
-    save_backfill_state(storage, state)
+    save_backfill_state(storage, state, state_filename=state_filename)
     return {
         "section": section,
         "start_page": start_page,
@@ -234,6 +238,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--max-pages-per-month", type=int, default=120, help="Max pages per Weibo month (5 posts/page)")
     parser.add_argument("--pages-per-run", type=int, default=12, help="Pages per run for article sections")
+    parser.add_argument("--state-file", default="backfill_state.json", help="Cursor filename under kb/meta/")
     parser.add_argument("--reset-cursor", action="store_true", help="Reset article cursor to page 1")
     parser.add_argument("--min-delay", type=float, default=1.5)
     parser.add_argument("--max-delay", type=float, default=2.5)
@@ -246,13 +251,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     storage = KBStorage(resolve_kb_dir(args.kb_dir))
     storage.ensure_dirs()
-    state = load_backfill_state(storage)
+    state_filename = args.state_file
+    state = load_backfill_state(storage, state_filename=state_filename)
     adapter = TombkeeperIOAdapter(min_delay=args.min_delay, max_delay=args.max_delay)
 
     summary: dict[str, Any] = {}
     if args.target in ("baidu", "xfocus", "wechat"):
         summary[args.target] = run_article_backfill(
-            storage, adapter, state, section=args.target, pages_per_run=args.pages_per_run, reset=args.reset_cursor
+            storage,
+            adapter,
+            state,
+            section=args.target,
+            pages_per_run=args.pages_per_run,
+            reset=args.reset_cursor,
+            state_filename=state_filename,
         )
     elif args.target == "weibo":
         summary["weibo"] = run_weibo_backfill(
@@ -264,13 +276,19 @@ def main(argv: Optional[list[str]] = None) -> int:
             stop_month=args.stop_month,
             original_only=args.original_only,
             max_pages_per_month=args.max_pages_per_month,
+            state_filename=state_filename,
         )
     else:
         # target == "all": politely advance any unfinished historical blog first, then 1 slice of Weibo
         for sec in ("xfocus", "baidu"):
             if not state.get("articles", {}).get(sec, {}).get("done", False):
                 summary[sec] = run_article_backfill(
-                    storage, adapter, state, section=sec, pages_per_run=args.pages_per_run
+                    storage,
+                    adapter,
+                    state,
+                    section=sec,
+                    pages_per_run=args.pages_per_run,
+                    state_filename=state_filename,
                 )
         summary["weibo"] = run_weibo_backfill(
             storage,
@@ -281,6 +299,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             stop_month=args.stop_month,
             original_only=args.original_only,
             max_pages_per_month=args.max_pages_per_month,
+            state_filename=state_filename,
         )
 
     if not args.no_rebuild_index:
