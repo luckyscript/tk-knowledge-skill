@@ -1,9 +1,10 @@
 {
   "weibo": {
-    "next_month": "2026-05",
+    "next_month": "2026-04",
     "stop_month": "2010-05",
     "original_only": true,
     "completed_months": [
+      "2026-05",
       "2026-06",
       "2026-07",
       "2026-08",
@@ -15,7 +16,7 @@
   },
   "articles": {
     "baidu": {
-      "next_page": 16,
+      "next_page": 31,
       "done": false
     },
     "xfocus": {
@@ -27,5 +28,5 @@
       "done": false
     }
   },
-  "updated_at": "2026-12-08T23:15:07+08:00"
+  "updated_at": "2026-12-09T09:06:45+08:00"
 }

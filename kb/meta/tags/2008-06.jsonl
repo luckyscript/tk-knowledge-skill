@@ -1,1 +1,3 @@
+{"id": "baidu:1CkDvyVmzYu", "value_score": 3, "topics": ["网络安全与漏洞研究", "工程技术与架构"], "entities": ["无线安全", "天线", "xfocus", "Antenna.pdf", "包子"], "takeaway": "作者旧作无线安全书的天线章节可下载，具一定科普价值但正文未展开。", "model": "qwen3.8-flash", "tagged_at": "2026-12-09T09:13:38+08:00"}
+{"id": "baidu:CdgoD96qzc", "value_score": 4, "topics": ["思维模型与认知", "学习方法与个人成长"], "entities": ["低调", "谦虚", "袁哥"], "takeaway": "真正谦虚是承认不足并持续努力，而非以虚伪自贬取悦他人；过度强调低调常是弱势姿态。", "model": "qwen3.8-flash", "tagged_at": "2026-12-09T09:13:38+08:00"}
 {"id": "baidu:ppkBEpAgMl", "value_score": 4, "topics": ["网络安全与漏洞研究"], "entities": ["MS08-030", "BinDiff", "NSFocus", "SABRE", "IE 6"], "takeaway": "作者称MS08-030补丁与原文件无差异，并回忆微软补丁漏洞回归等安全八卦案例。", "model": "qwen3.8-flash", "tagged_at": "2026-12-08T22:21:44+08:00"}
