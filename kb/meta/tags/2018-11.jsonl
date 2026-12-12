@@ -1,3 +1,7 @@
+{"id": "weibo:4301869024967923", "value_score": 3, "topics": ["社会观察与公共议题"], "entities": [], "takeaway": "以心理筛查的伦理风险解释为何用物理隔离保障公共安全。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:40:53+08:00"}
+{"id": "weibo:4301869855869402", "value_score": 2, "topics": ["社会观察与公共议题"], "entities": [], "takeaway": "讽刺公共事件后过度归因个体不幸而忽略责任的做法。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:40:53+08:00"}
+{"id": "weibo:4301897144241110", "value_score": 2, "topics": ["医学与健康"], "entities": [], "takeaway": "以血压随上班升高调侃工作压力导致健康影响。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:40:53+08:00"}
+{"id": "weibo:4302005785205540", "value_score": 1, "topics": ["其他"], "entities": ["达尔文"], "takeaway": "用聊天截图调侃已婚男人面对仰慕应自觉避嫌。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:40:53+08:00"}
 {"id": "weibo:4302206247084940", "value_score": 3, "topics": ["经济商业与投资"], "entities": ["光明乳业", "中冰砖", "江副厂长"], "takeaway": "评论光明乳业高管变动与经营压力，并寄望老品牌存续。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:40:13+08:00"}
 {"id": "weibo:4302252467953998", "value_score": 3, "topics": ["生活与消费防坑"], "entities": ["双11"], "takeaway": "同款双11男款降价远多于女款，讽刺商家吃定女性消费者。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:40:13+08:00"}
 {"id": "weibo:4302290850378753", "value_score": 2, "topics": ["社会观察与公共议题"], "entities": ["狗头"], "takeaway": "认为错误言论不能靠加狗头来免责。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:40:13+08:00"}
