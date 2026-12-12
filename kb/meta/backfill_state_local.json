@@ -1,9 +1,10 @@
 {
   "weibo": {
-    "next_month": "2015-08",
+    "next_month": "2015-07",
     "stop_month": "2010-05",
     "original_only": true,
     "completed_months": [
+      "2015-08",
       "2015-09",
       "2015-10",
       "2015-11",
@@ -49,5 +50,5 @@
       "done": false
     }
   },
-  "updated_at": "2026-12-12T09:25:04+08:00"
+  "updated_at": "2026-12-12T09:26:22+08:00"
 }
