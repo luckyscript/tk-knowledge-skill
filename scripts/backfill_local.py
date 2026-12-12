@@ -49,7 +49,7 @@ def _git_sync_push(repo_root: Path, month_label: str) -> bool:
         ["git", "-C", str(repo_root), "commit", "-m", f"chore(kb): local backfill {month_label}"],
         check=True,
     )
-    for attempt in range(1, 4):
+    for attempt in range(1, 6):
         rebase = subprocess.run(
             ["git", "-C", str(repo_root), "pull", "--rebase", "origin", "main"],
             capture_output=True,
@@ -57,8 +57,17 @@ def _git_sync_push(repo_root: Path, month_label: str) -> bool:
             check=False,
         )
         if rebase.returncode != 0:
-            print(f"[local-backfill] git pull --rebase failed:\n{rebase.stderr or rebase.stdout}", file=sys.stderr)
-            return False
+            err_txt = (rebase.stderr or rebase.stdout).strip()
+            if "CONFLICT" in err_txt:
+                print(f"[local-backfill] git rebase conflict:\n{err_txt}", file=sys.stderr)
+                return False
+            wait_s = min(30, 4 * attempt)
+            print(
+                f"[local-backfill] git pull network hiccup (attempt {attempt}/5), retrying in {wait_s}s: {err_txt}",
+                flush=True,
+            )
+            time.sleep(wait_s)
+            continue
 
         push = subprocess.run(
             ["git", "-C", str(repo_root), "push", "origin", "main"],
@@ -69,11 +78,15 @@ def _git_sync_push(repo_root: Path, month_label: str) -> bool:
         if push.returncode == 0:
             print(f"[local-backfill] Pushed {month_label} cleanly to origin/main.", flush=True)
             return True
-        print(f"[local-backfill] Push raced (attempt {attempt}/3), retrying...", flush=True)
-        time.sleep(3)
+        wait_s = min(30, 4 * attempt)
+        print(f"[local-backfill] git push hiccup/race (attempt {attempt}/5), retrying in {wait_s}s...", flush=True)
+        time.sleep(wait_s)
 
-    print(f"[local-backfill] git push failed after retries:\n{push.stderr or push.stdout}", file=sys.stderr)
-    return False
+    print(
+        f"[local-backfill] Warning: GitHub push deferred for {month_label} (saved locally; will push with next month).",
+        flush=True,
+    )
+    return True
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
