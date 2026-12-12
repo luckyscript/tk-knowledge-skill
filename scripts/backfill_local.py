@@ -114,17 +114,31 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     try:
         for step in range(args.max_months):
-            res = run_weibo_backfill(
-                storage,
-                adapter,
-                state,
-                months=1,
-                start_month=initial_start if step == 0 else None,
-                stop_month=args.stop_month,
-                original_only=(not args.all_posts),
-                max_pages_per_month=120,
-                state_filename=LOCAL_STATE_FILE,
-            )
+            res = None
+            for m_attempt in range(1, 4):
+                try:
+                    res = run_weibo_backfill(
+                        storage,
+                        adapter,
+                        state,
+                        months=1,
+                        start_month=initial_start if step == 0 else None,
+                        stop_month=args.stop_month,
+                        original_only=(not args.all_posts),
+                        max_pages_per_month=120,
+                        state_filename=LOCAL_STATE_FILE,
+                    )
+                    break
+                except Exception as exc:
+                    if m_attempt >= 3:
+                        raise
+                    wait_s = 10 * m_attempt
+                    print(
+                        f"[local-backfill] Transient error ({exc}); retrying month in {wait_s}s ({m_attempt}/3)...",
+                        flush=True,
+                    )
+                    time.sleep(wait_s)
+            assert res is not None
             processed = res["processed_months"]
             if not processed:
                 print("[local-backfill] Reached stop_month; all done!", flush=True)

@@ -8,6 +8,7 @@ by default) and enforces polite rate limiting between requests.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from html.parser import HTMLParser
 import json
 import random
@@ -720,7 +721,7 @@ class TombkeeperIOAdapter(SourceAdapter):
         if elapsed < target_gap:
             time.sleep(target_gap - elapsed)
 
-    def fetch_html(self, url: str, retries: int = 3) -> str:
+    def fetch_html(self, url: str, retries: int = 5) -> str:
         last_err: Optional[Exception] = None
         for attempt in range(retries):
             self._sleep_politely()
@@ -744,7 +745,7 @@ class TombkeeperIOAdapter(SourceAdapter):
                     time.sleep(2.5 * (2**attempt))
                     continue
                 raise
-            except URLError as exc:
+            except (URLError, TimeoutError, HTTPException, OSError) as exc:
                 self._last_request_ts = time.monotonic()
                 last_err = exc
                 if attempt + 1 < retries:
