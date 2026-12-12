@@ -1,3 +1,4 @@
+{"id": "weibo:3937798152862018", "value_score": 3, "topics": ["社会观察与公共议题"], "entities": ["知乎", "heather"], "takeaway": "推荐知乎长文，借小学教师经历反思人性之恶与教育伤害。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:54:38+08:00"}
 {"id": "weibo:3937799159523908", "value_score": 3, "topics": ["社会观察与公共议题"], "entities": ["yolfilm", "张玉英", "新庄国小"], "takeaway": "推荐文章称教师利用补习班牟利，引发对师德与教育乱象的讨论。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:53:59+08:00"}
 {"id": "weibo:3937803941475189", "value_score": 1, "topics": ["其他"], "entities": ["春节", "元宵节", "快递"], "takeaway": "作者偏爱元宵节，因快递恢复带来生活便利。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:53:59+08:00"}
 {"id": "weibo:3937997718374828", "value_score": 3, "topics": ["医学与健康"], "entities": ["变色龙", "二维码", "基因"], "takeaway": "若变色龙可控皮肤显图且人可移植相关基因，交流方式或被改写。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:53:59+08:00"}
