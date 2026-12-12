@@ -98,7 +98,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--all-posts", action="store_true", help="Include reposts (default: original only)")
     parser.add_argument("--skip-tag", action="store_true", help="Only fetch raw Weibo text (skip Stage-1 LLM tagging)")
     parser.add_argument("--no-push", action="store_true", help="Do not git commit/push after each month")
-    parser.add_argument("--sleep-between-months", type=float, default=5.0, help="Pause seconds between months")
+    parser.add_argument("--sleep-between-months", type=float, default=8.0, help="Pause seconds between months")
     return parser
 
 
@@ -115,7 +115,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not state_path.exists() and not initial_start:
         initial_start = "2017-12"
 
-    adapter = TombkeeperIOAdapter(min_delay=1.5, max_delay=2.5)
+    adapter = TombkeeperIOAdapter(min_delay=2.0, max_delay=3.2)
     llm_client = StdlibLLMClient()
     can_tag = (not args.skip_tag) and bool(llm_client.api_key)
     if not args.skip_tag and not llm_client.api_key:
@@ -128,7 +128,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         for step in range(args.max_months):
             res = None
-            for m_attempt in range(1, 4):
+            backoff_schedule = [15, 30, 60, 90, 120, 180, 240]
+            for m_attempt in range(1, len(backoff_schedule) + 2):
                 try:
                     res = run_weibo_backfill(
                         storage,
@@ -143,11 +144,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                     )
                     break
                 except Exception as exc:
-                    if m_attempt >= 3:
+                    if m_attempt > len(backoff_schedule):
                         raise
-                    wait_s = 10 * m_attempt
+                    wait_s = backoff_schedule[m_attempt - 1]
                     print(
-                        f"[local-backfill] Transient error ({exc}); retrying month in {wait_s}s ({m_attempt}/3)...",
+                        f"[local-backfill] Transient error ({exc}); cooling down {wait_s}s ({m_attempt}/{len(backoff_schedule)})...",
                         flush=True,
                     )
                     time.sleep(wait_s)
