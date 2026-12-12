@@ -137,14 +137,38 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit & push plain-text updates
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
         run: |
           git config user.name "tk-kb-bot"
           git config user.email "tk-kb-bot@users.noreply.github.com"
+
+          # Exclude auto-generated INDEX.md before rebase so concurrent pushes never conflict on it
+          git checkout -- kb/distilled/INDEX.md 2>/dev/null || true
           git add kb/raw kb/meta kb/distilled
+          git reset -- kb/distilled/INDEX.md 2>/dev/null || true
+
           if git diff --cached --quiet; then
             echo "No new backfill changes."
-          else
-            git commit -m "chore(kb): historical backfill $(date -u +'%Y-%m-%d')"
-            git pull --rebase origin "${{ github.ref_name }}"
-            git push origin "HEAD:${{ github.ref_name }}"
+            exit 0
           fi
+
+          git commit -m "chore(kb): historical backfill $(date -u +'%Y-%m-%d')"
+
+          for attempt in 1 2 3; do
+            git pull --rebase origin "${{ github.ref_name }}"
+            python3 scripts/distill.py --mode index-only
+            git add kb/distilled/INDEX.md
+            if ! git diff --cached --quiet; then
+              git commit --amend --no-edit
+            fi
+            if git push origin "HEAD:${{ github.ref_name }}"; then
+              exit 0
+            fi
+            echo "Push raced (attempt $attempt); stripping INDEX.md diff and retrying..."
+            git checkout HEAD~1 -- kb/distilled/INDEX.md 2>/dev/null || true
+            git add kb/distilled/INDEX.md
+            git commit --amend --no-edit
+            sleep 3
+          done
+          exit 1
