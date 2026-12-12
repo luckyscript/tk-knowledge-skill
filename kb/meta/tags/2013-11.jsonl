@@ -1,0 +1,3 @@
+{"id": "weibo:3649173288771577", "value_score": 1, "topics": ["社会观察与公共议题", "其他"], "entities": ["杜海涛", "权志龙", "阿什顿·库彻", "CBS", "Two and A Half Men"], "takeaway": "杜海涛为下跪权志龙致歉，作者调侃阿什顿·库彻是否应向美国观众道歉。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T06:59:57+08:00"}
+{"id": "weibo:3649192004115937", "value_score": 1, "topics": ["其他"], "entities": ["AM项目", "Perl", "咖啡"], "takeaway": "作者熬夜研究AM项目依赖咖啡，咖啡喝完连写Perl都困难。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T06:59:57+08:00"}
+{"id": "weibo:3649206830578034", "value_score": 3, "topics": ["经济商业与投资", "社会观察与公共议题"], "entities": ["3BT", "PR部门"], "takeaway": "3BT竞争胜负未定，但相关公司公关部门都可借势获利。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T06:59:57+08:00"}
