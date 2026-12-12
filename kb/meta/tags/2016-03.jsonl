@@ -1,3 +1,4 @@
+{"id": "weibo:3948166115880554", "value_score": 2, "topics": ["其他"], "entities": ["江泽民", "论中国信息技术产业发展", "GeekPark", "GitCafe"], "takeaway": "发现技术文章引用领导人IT著作，调侃自己也可用相关书籍作引用。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:48:52+08:00"}
 {"id": "weibo:3948580450006843", "value_score": 4, "topics": ["学习方法与个人成长", "网络安全与漏洞研究"], "entities": ["Kali Linux", "Metasploit", "王思聪", "SAT"], "takeaway": "技术人员成长可分阶段参考对象，并以工具与专家为学习线索，平衡学习工作生活。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:48:05+08:00"}
 {"id": "weibo:3948671299313974", "value_score": 3, "topics": ["社会观察与公共议题"], "entities": ["十六岁的花季"], "takeaway": "指出电视剧不能拍早恋同性恋，认为十六岁的花季如今可能无法播出。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:48:05+08:00"}
 {"id": "weibo:3948672054372130", "value_score": 1, "topics": ["经济商业与投资"], "entities": [], "takeaway": "简短对话称自己早已买股或长线建仓，未提供投资分析。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:48:05+08:00"}
