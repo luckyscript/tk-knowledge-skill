@@ -1,6 +1,6 @@
 {
   "weibo": {
-    "next_month": "2023-05",
+    "next_month": "2010-04",
     "stop_month": "2010-05",
     "original_only": true,
     "completed_months": [
@@ -47,7 +47,7 @@
       "2026-10",
       "2026-11"
     ],
-    "done": false
+    "done": true
   },
   "articles": {
     "baidu": {
@@ -60,7 +60,7 @@
     },
     "wechat": {
       "next_page": 1,
-      "done": false
+      "done": true
     }
   },
   "updated_at": "2026-12-11T21:52:40+08:00"
