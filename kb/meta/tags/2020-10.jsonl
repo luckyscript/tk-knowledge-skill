@@ -1,1 +1,3 @@
 {"id": "wechat:65ff9c0cc046ed5f", "value_score": 3, "topics": ["信息管理与阅读"], "entities": ["姜子牙", "封神演义", "元始天尊", "申公豹", "小九"], "takeaway": "点评《姜子牙》造型、故事与限制，认为强行承载哲学导致叙事失衡。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:08:48+08:00"}
+{"id": "weibo:4566013537159807", "value_score": 1, "topics": ["经济商业与投资", "其他"], "entities": ["微博电商", "微博小店"], "takeaway": "作者收到微博电商邀请开通小店，以“我能卖啥”自嘲变现压力。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T00:55:37+08:00"}
+{"id": "weibo:4566035958603269", "value_score": 2, "topics": ["工程技术与架构", "其他"], "entities": ["Google", "微软", "Gmail", "Google图标"], "takeaway": "作者调侃Google新Logo配色相似，在色觉视角下难以区分。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T00:55:37+08:00"}
