@@ -1,3 +1,10 @@
+{"id": "weibo:4037080222871757", "value_score": 3, "topics": ["网络安全与漏洞研究", "国际与地缘政治"], "entities": ["0day"], "takeaway": "作者观察到野外0day活跃度上升，并猜测与全球政局动荡有关。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:16:10+08:00"}
+{"id": "weibo:4037093032425125", "value_score": 1, "topics": ["其他"], "entities": ["螃蟹", "柿子"], "takeaway": "用螃蟹和柿子作制冷剂让冰箱不用插电，属于调侃。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:16:10+08:00"}
+{"id": "weibo:4037099731022915", "value_score": 3, "topics": ["工程技术与架构", "生活与消费防坑"], "entities": ["18650电池", "科技媒体"], "takeaway": "科技媒体宣传图误将18650电池型号标成容量，说明需懂基本技术。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:16:10+08:00"}
+{"id": "weibo:4037122123738595", "value_score": 3, "topics": ["国际与地缘政治", "社会观察与公共议题"], "entities": ["奥巴马", "美国大选"], "takeaway": "2008和2012年绝大多数黑人选民支持奥巴马。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:16:10+08:00"}
+{"id": "weibo:4038012528191193", "value_score": 3, "topics": ["学习方法与个人成长", "社会观察与公共议题"], "entities": [], "takeaway": "所谓上流教育把目标从个人脱贫转为让他人有工作，但孩子仍想当工程师。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:16:10+08:00"}
+{"id": "weibo:4038015782919006", "value_score": 1, "topics": ["其他"], "entities": [], "takeaway": "仅提示某链接适合重读，无具体内容。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:16:10+08:00"}
+{"id": "weibo:4038054584383638", "value_score": 2, "topics": ["国际与地缘政治", "社会观察与公共议题"], "entities": ["美国大选"], "takeaway": "美国大选可能让人怀疑多数政客与我们善恶标准不同。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:16:10+08:00"}
 {"id": "weibo:4038060028578493", "value_score": 1, "topics": ["历史人文与哲学"], "entities": ["练霓裳"], "takeaway": "作者认为姓练的人里最厉害的是练霓裳。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:15:20+08:00"}
 {"id": "weibo:4038207022531916", "value_score": 3, "topics": ["信息管理与阅读"], "entities": ["FBI", "Roswell", "UFO"], "takeaway": "作者称FBI网站可直访，并建议UFO爱好者查看其中Roswell事件相关文件。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:15:20+08:00"}
 {"id": "weibo:4038393978975653", "value_score": 2, "topics": ["社会观察与公共议题"], "entities": [], "takeaway": "作者认为荒诞的产生，源于严肃表达具有危险性。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T04:15:20+08:00"}
