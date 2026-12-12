@@ -1,1 +1,2 @@
 {"id": "wechat:6034f5c56b482081", "value_score": 3, "topics": ["信息管理与阅读"], "entities": ["巫师", "猎魔人", "CDPR", "杰洛特", "白狼的告别"], "takeaway": "介绍巫师粉丝自制大型剧情模组，补充原著和游戏的开放式结局与婚礼故事。", "model": "qwen3.8-flash", "tagged_at": "2026-12-06T22:08:48+08:00"}
+{"id": "weibo:4599551770232294", "value_score": 4, "topics": ["经济商业与投资", "其他"], "entities": ["特斯拉", "马斯克", "巫师3", "Toss a coin to your witcher", "猎魔人"], "takeaway": "梳理特斯拉、马斯克与《巫师/猎魔人》的多次互动，解释新车宣传使用老游戏的游戏性能梗。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T00:42:04+08:00"}
