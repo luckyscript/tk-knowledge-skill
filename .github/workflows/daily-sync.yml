@@ -101,6 +101,9 @@ jobs:
           elif [ "$DISTILL_MODE" = "index-only" ] || [ "$HAS_KEY" = "no" ]; then
             echo "Running index-only refresh (distill_mode=$DISTILL_MODE, api_key_set=$HAS_KEY)."
             python3 scripts/distill.py --mode index-only
+          elif [ "$DISTILL_MODE" = "daily" ]; then
+            # Only tag & incrementally revise posts from the last 14 days so historical backlogs never stall daily sync
+            python3 scripts/distill.py --mode daily --since-days 14 --limit 60
           else
             python3 scripts/distill.py --mode "$DISTILL_MODE"
           fi

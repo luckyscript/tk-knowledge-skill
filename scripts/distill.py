@@ -20,7 +20,7 @@ Configuration via environment variables:
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
@@ -266,20 +266,22 @@ def run_stage1_tagging(
     model: str,
     batch_size: int = 12,
     limit: Optional[int] = None,
+    since_days: Optional[int] = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Tag all untagged documents in batches and persist incrementally to meta/tags/YYYY-MM.jsonl.
+    """Tag untagged documents in batches and persist incrementally to meta/tags/YYYY-MM.jsonl.
 
-    Resilient against provider content-moderation rejections (such as Alibaba Cloud Bailian's
-    `data_inspection_failed`): automatically bisects any failing batch to isolate only the
-    single triggering document, records a placeholder tag so raw text remains searchable and
-    is not retried endlessly, and flushes every completed batch to disk immediately.
+    When since_days is provided (e.g. in daily mode), only considers untagged documents whose
+    date_str is within the trailing N days so historical backlogs never stall daily runs.
     """
     all_docs = list(storage.iter_documents())
     existing_tags = storage.load_all_tags()
     doc_month_map = {d.id: d.year_month for d in all_docs}
 
     pending = [d for d in all_docs if d.id not in existing_tags]
+    if since_days is not None and since_days > 0:
+        cutoff = (datetime.now(CST).date() - timedelta(days=since_days)).isoformat()
+        pending = [d for d in pending if d.date_str >= cutoff]
     pending.sort(key=lambda d: (d.published_at, d.id), reverse=True)
     if limit is not None:
         pending = pending[:limit]
@@ -638,6 +640,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--topic", action="append", help="Restrict Stage-2 compilation to specific topic(s)")
     parser.add_argument("--batch-size", type=int, default=12, help="Posts per Stage-1 tagging LLM call")
     parser.add_argument("--limit", type=int, default=None, help="Max untagged documents to process in Stage-1")
+    parser.add_argument(
+        "--since-days",
+        type=int,
+        default=None,
+        help="Only tag untagged docs published within the last N days (protects daily mode from historical backlogs)",
+    )
     parser.add_argument("--min-score", type=int, default=4, help="Min value_score for Stage-2 topic compilation")
     parser.add_argument("--map-threshold", type=int, default=25, help="Entry count above which Map-Reduce kicks in")
     parser.add_argument("--chunk-size", type=int, default=20, help="Entries per chronological Map chunk")
@@ -666,6 +674,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             model=client.fast_model,
             batch_size=args.batch_size,
             limit=args.limit,
+            since_days=args.since_days,
             dry_run=args.dry_run,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -698,6 +707,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         model=client.fast_model,
         batch_size=args.batch_size,
         limit=args.limit,
+        since_days=args.since_days,
         dry_run=args.dry_run,
     )
     after_ids = set(storage.load_all_tags().keys())

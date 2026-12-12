@@ -50,6 +50,10 @@ on:
           - daily
           - index-only
           - skip
+      tag_limit:
+        description: "Max untagged historical docs to tag per run (prevents timeout; default 300)"
+        required: false
+        default: "300"
 
 permissions:
   contents: write
@@ -99,6 +103,7 @@ jobs:
         env:
           TK_KB_DIR: ${{ github.workspace }}/kb
           DISTILL_MODE: ${{ github.event.inputs.distill_mode || vars.TK_BACKFILL_DISTILL_MODE || 'tag' }}
+          TAG_LIMIT: ${{ github.event.inputs.tag_limit || vars.TK_BACKFILL_TAG_LIMIT || '300' }}
           TK_LLM_PROVIDER: ${{ vars.TK_LLM_PROVIDER }}
           TK_LLM_BASE_URL: ${{ vars.TK_LLM_BASE_URL }}
           TK_LLM_API_KEY: ${{ secrets.TK_LLM_API_KEY }}
@@ -114,6 +119,8 @@ jobs:
             echo "Distillation skipped."
           elif [ "$DISTILL_MODE" = "index-only" ] || [ "$HAS_KEY" = "no" ]; then
             python3 scripts/distill.py --mode index-only
+          elif [ "$DISTILL_MODE" = "tag" ]; then
+            python3 scripts/distill.py --mode tag --limit "$TAG_LIMIT"
           else
             python3 scripts/distill.py --mode "$DISTILL_MODE"
           fi

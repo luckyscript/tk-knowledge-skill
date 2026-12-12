@@ -261,6 +261,28 @@ class TestDistillPipeline(unittest.TestCase):
         self.assertNotIn("OLD_DOC_MARKER_1", seen_prompts[0])
         self.assertNotIn("OLD_DOC_MARKER_2", seen_prompts[0])
 
+    def test_since_days_filters_historical_backlog(self) -> None:
+        self.storage.upsert_documents(
+            [
+                Document(
+                    id="weibo:ancient",
+                    source="weibo",
+                    published_at="2015-01-01 10:00",
+                    body="十年前的老帖子",
+                    url="https://tombkeeper.io/weibo/ancient",
+                )
+            ]
+        )
+        res = run_stage1_tagging(
+            self.storage,
+            llm_fn=lambda s, u, m: "[]",
+            model="fast",
+            since_days=14,
+            dry_run=True,
+        )
+        # Only weibo:w1 (2026-12-06) is within 14 days; 2015-01-01 and 2026-03-08 are skipped
+        self.assertEqual(res["pending_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
