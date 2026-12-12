@@ -1,0 +1,4 @@
+{"id": "weibo:4387844229547997", "value_score": 4, "topics": ["工程技术与架构"], "entities": ["OPPO", "Mesh Talk", "LoRa", "Wi-Fi", "蓝牙"], "takeaway": "从无线信道、成本与协议成熟度推断OPPO Mesh Talk可能采用LoRa实现Mesh通信。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:07:48+08:00"}
+{"id": "weibo:4388190322147732", "value_score": 4, "topics": ["工程技术与架构", "经济商业与投资"], "entities": ["OPPO", "Mesh Talk", "LoRa", "NB-IoT", "华为"], "takeaway": "推测OPPO Mesh Talk若基于LoRa，可能借聊天布局IoT，而非单纯无网通信。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:07:48+08:00"}
+{"id": "weibo:4388248031730725", "value_score": 1, "topics": ["其他"], "entities": ["红轴"], "takeaway": "中年梗，用枸杞和红轴调侃生活与键盘偏好。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:07:48+08:00"}
+{"id": "weibo:4388423512825899", "value_score": 4, "topics": ["国际与地缘政治", "社会观察与公共议题"], "entities": [], "takeaway": "提出通过推动看似合理但损害经济的政策，可制造难以证明的隐蔽叛国行为。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T02:07:48+08:00"}
