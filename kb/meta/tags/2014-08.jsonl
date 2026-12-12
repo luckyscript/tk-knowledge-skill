@@ -1,3 +1,4 @@
+{"id": "weibo:3738861731116009", "value_score": 1, "topics": ["其他"], "entities": [], "takeaway": "吐槽 XL 尺码服装普遍不够时尚。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T06:16:16+08:00"}
 {"id": "weibo:3738882073821252", "value_score": 3, "topics": ["学习方法与个人成长", "网络安全与漏洞研究"], "entities": ["林志玲"], "takeaway": "称真对安全感兴趣必然早已自行研究，否则难说长期热爱。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T06:15:32+08:00"}
 {"id": "weibo:3738890252654562", "value_score": 4, "topics": ["网络安全与漏洞研究", "学习方法与个人成长"], "entities": ["Perl", "PoC", "C语言", "Exploit"], "takeaway": "转行漏洞挖掘建议先动手，从写PoC开始逐步学Perl、C等语言。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T06:15:32+08:00"}
 {"id": "weibo:3739079012965068", "value_score": 3, "topics": ["网络安全与漏洞研究", "生活与消费防坑"], "entities": ["Blackhat", "拉斯维加斯"], "takeaway": "今年国内赴Blackhat人数创纪录，提醒参会者防晒并少碰赌博。", "model": "qwen3.8-flash", "tagged_at": "2026-12-13T06:15:32+08:00"}
