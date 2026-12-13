@@ -154,22 +154,22 @@ AI 成为新变量但被去神化：攻防效率相互抵消 [2026-09-06 | 53402
 > https://tombkeeper.io/baidu/2lIshSziO8C
 
 > "搞信息安全研究的人，听到'缓存'就要立即想到'毒化'。" [2013-09-24 | weibo:3626170962394757]
-> https://tombkeeper.io/weibo/3626170962394757
+> https://weibo.com/detail/3626170962394757
 
 > "某事物具有能产生安全风险的特性，但没有足够多的该事物直接使用者知道这一点，就是漏洞，无论这些特性是否文档化。" [2014-05-14 | weibo:3710085970713869]
-> https://tombkeeper.io/weibo/3710085970713869
+> https://weibo.com/detail/3710085970713869
 
 > "SQL 的预编译，就是脚本层面的 DEP。" [2014-09-26 | weibo:3759111667552763]
-> https://tombkeeper.io/weibo/3759111667552763
+> https://weibo.com/detail/3759111667552763
 
 > "搞技术有诀窍，但没有捷径。" [2017-01-17 | wechat:e310d736ca2a4ddc]
 > https://tombkeeper.io/wechat/e310d736ca2a4ddc
 
 > "漏洞是动态的……更像电……'电站'就是安全研究者。" [2019-06-20|4385257761023999]
-> https://tombkeeper.io/weibo/4385257761023999
+> https://weibo.com/detail/4385257761023999
 
 > "漏洞研究最难的不是技术部分，而是克服对不确定性的恐惧。" [2022-03-12 | wechat:07bf2f3c033abe0a]
 > https://tombkeeper.io/wechat/07bf2f3c033abe0a
 
 > "如果不限定时间范围，那么不存在无漏洞的协议和标准。" [2025-06-07 | 5174878405918986]
-> https://tombkeeper.io/weibo/5174878405918986
+> https://weibo.com/detail/5174878405918986

@@ -532,7 +532,7 @@ def parse_weibo_feed_html(html: str, base_url: str = BASE_URL) -> tuple[list[Doc
                     outer_img_descs.append(tagged_q_img)
                     outer_img_has = True
 
-        url = urljoin(base_url, detail_href) if detail_href else f"{base_url}/weibo/{raw_id}"
+        url = source_url or f"https://weibo.com/detail/{raw_id}"
         doc = Document(
             id=f"weibo:{raw_id}",
             source="weibo",
@@ -550,7 +550,7 @@ def parse_weibo_feed_html(html: str, base_url: str = BASE_URL) -> tuple[list[Doc
             has_images=outer_img_has,
             is_truncated=is_truncated,
             url=url,
-            source_url=source_url,
+            source_url=source_url or url,
             fetched_at=fetched_ts,
         )
         docs.append(doc)

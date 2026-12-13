@@ -123,10 +123,12 @@ class TestTombkeeperParser(unittest.TestCase):
         self.assertTrue(first.is_original)
         self.assertTrue(first.has_images)
         self.assertIn("微信聊天截图", first.image_desc or "")
+        self.assertEqual(first.url, "https://weibo.com/detail/5373158047613798")
         self.assertEqual(first.source_url, "https://weibo.com/detail/5373158047613798")
 
         second = docs[1]
         self.assertEqual(second.id, "weibo:5373107902611895")
+        self.assertEqual(second.url, "https://weibo.com/detail/5373107902611895")
         self.assertFalse(second.is_original)
         self.assertEqual(second.quoted_author, "tombkeeper")
         self.assertEqual(second.quoted_at, "2025-08-20 12:47")
