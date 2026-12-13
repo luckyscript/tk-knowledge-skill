@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -44,7 +45,7 @@ from scripts.prompts import (
     build_tag_prompt,
     topic_to_slug,
 )
-from scripts.schema import CST, Document, TagRecord, now_iso, resolve_kb_dir
+from scripts.schema import CST, SKILL_ROOT, Document, TagRecord, now_iso, resolve_kb_dir
 from scripts.storage import KBStorage
 
 LLMCallable = Callable[[str, str, str], str]
@@ -136,7 +137,7 @@ class StdlibLLMClient:
         # Both "bailian" (DashScope compatible-mode) and "openai" use OpenAI Chat Completions API
         return self._call_openai_compat(system_prompt, user_prompt, model)
 
-    def _call_openai_compat(self, system_prompt: str, user_prompt: str, model: str, retries: int = 3) -> str:
+    def _call_openai_compat(self, system_prompt: str, user_prompt: str, model: str, retries: int = 4) -> str:
         url = f"{self.base_url}/chat/completions"
         payload = {
             "model": model,
@@ -169,7 +170,7 @@ class StdlibLLMClient:
                     time.sleep(2.5 * (2**attempt))
                     continue
                 raise last_err from exc
-            except (URLError, TimeoutError) as exc:
+            except (URLError, TimeoutError, HTTPException, OSError) as exc:
                 last_err = RuntimeError(f"LLM API ({self.provider}) network/timeout error: {exc}")
                 if attempt + 1 < retries:
                     time.sleep(3.0 * (2**attempt))
@@ -647,15 +648,37 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Only tag untagged docs published within the last N days (protects daily mode from historical backlogs)",
     )
     parser.add_argument("--min-score", type=int, default=4, help="Min value_score for Stage-2 topic compilation")
+    parser.add_argument("--max-entries", type=int, default=160, help="Max high-value entries per topic for Stage-2")
     parser.add_argument("--map-threshold", type=int, default=25, help="Entry count above which Map-Reduce kicks in")
     parser.add_argument("--chunk-size", type=int, default=20, help="Entries per chronological Map chunk")
     parser.add_argument("--dry-run", action="store_true", help="Estimate work without calling LLM API")
     return parser
 
 
+def _load_local_dotenv(env_path: Path) -> bool:
+    """Load local .env KEY=VALUE pairs without overriding existing environment variables."""
+    if not env_path.exists():
+        return False
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = val
+    return True
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    _load_local_dotenv(SKILL_ROOT / ".env")
     storage = KBStorage(resolve_kb_dir(args.kb_dir))
     storage.ensure_dirs()
 
@@ -690,6 +713,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             model=client.strong_model,
             target_topics=args.topic,
             min_score=args.min_score,
+            max_entries_per_topic=args.max_entries,
             incremental=False,
             dry_run=args.dry_run,
             map_model=client.fast_model,
