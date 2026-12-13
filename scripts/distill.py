@@ -568,6 +568,90 @@ def append_daily_digest(storage: KBStorage, newly_tagged_ids: list[str]) -> Opti
     return month_file
 
 
+def generate_yearly_archives(storage: KBStorage, min_score: int = 4) -> dict[str, Any]:
+    """Deterministically generate human-readable yearly highlight almanacs from existing tags (zero LLM cost).
+
+    Writes idempotently to distilled/archive/YYYY.md (only updating files whose content changed).
+    """
+    storage.ensure_dirs()
+    all_docs = list(storage.iter_documents())
+    all_tags = storage.load_all_tags()
+
+    by_year: dict[str, list[tuple[Document, Optional[TagRecord]]]] = {}
+    for doc in all_docs:
+        year = doc.published_at[:4] if (doc.published_at and len(doc.published_at) >= 4 and doc.published_at[:4].isdigit()) else "unknown"
+        by_year.setdefault(year, []).append((doc, all_tags.get(doc.id)))
+
+    written_files: list[str] = []
+    total_featured = 0
+    year_stats: dict[str, dict[str, int]] = {}
+
+    for year in sorted(y for y in by_year if y != "unknown"):
+        items = by_year[year]
+        source_counts: dict[str, int] = {}
+        topic_counts: dict[str, int] = {}
+        featured: list[tuple[Document, Optional[TagRecord]]] = []
+
+        for doc, tag in items:
+            source_counts[doc.source] = source_counts.get(doc.source, 0) + 1
+            if tag:
+                for t in tag.topics:
+                    if t != "其他":
+                        topic_counts[t] = topic_counts.get(t, 0) + 1
+                if tag.value_score >= min_score or (doc.source != "weibo" and tag.value_score >= 3):
+                    featured.append((doc, tag))
+
+        if not featured:
+            featured = [(d, t) for d, t in items if t and t.value_score >= 3] or items
+
+        featured.sort(key=lambda pair: (pair[0].published_at, pair[0].id))
+        total_featured += len(featured)
+        year_stats[year] = {"total": len(items), "featured": len(featured)}
+
+        src_desc = " / ".join(f"{k}: {v}" for k, v in sorted(source_counts.items()))
+        top_topics = sorted(topic_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+        topics_desc = " · ".join(f"{k} ({v})" for k, v in top_topics) or "暂无"
+
+        lines = [
+            f"# tombkeeper {year} 年精华编年史",
+            "",
+            f"- **年度收录**：共 `{len(items)}` 条（{src_desc}）",
+            f"- **精选收录**：`{len(featured)}` 条（高价值评分 `≥ {min_score}/5` 或长文 `≥ 3/5`）",
+            f"- **年度高频专题**：{topics_desc}",
+            "",
+        ]
+
+        by_month: dict[str, list[tuple[Document, Optional[TagRecord]]]] = {}
+        for pair in featured:
+            ym = pair[0].year_month or f"{year}-00"
+            by_month.setdefault(ym, []).append(pair)
+
+        for ym in sorted(by_month.keys()):
+            month_items = by_month[ym]
+            lines.append(f"## {ym}（{len(month_items)} 条）")
+            lines.append("")
+            for doc, tag in month_items:
+                score_str = f"[{tag.value_score}/5]" if tag else ""
+                topics_str = f" ({', '.join(tag.topics)})" if (tag and tag.topics) else ""
+                summary = (tag.takeaway if (tag and tag.takeaway) else doc.body[:120].replace("\n", " ")).strip()
+                title_prefix = f"**《{doc.title.strip()}》** " if (doc.source != "weibo" and doc.title and doc.title.strip()) else ""
+                lines.append(f"- **{doc.published_at}** {score_str}{topics_str} {title_prefix}{summary} — [{doc.id}]({doc.url})")
+            lines.append("")
+
+        content = "\n".join(lines).rstrip() + "\n"
+        out_path = storage.archive_dir / f"{year}.md"
+        if not out_path.exists() or out_path.read_text(encoding="utf-8") != content:
+            out_path.write_text(content, encoding="utf-8")
+            written_files.append(out_path.name)
+
+    return {
+        "years": len(year_stats),
+        "total_featured": total_featured,
+        "written_files": written_files,
+        "year_stats": year_stats,
+    }
+
+
 def refresh_index_md(storage: KBStorage) -> Path:
     """Regenerate distilled/INDEX.md as the Tier-0 table of contents for all AI agents."""
     storage.ensure_dirs()
@@ -623,6 +707,23 @@ def refresh_index_md(storage: KBStorage) -> Path:
             else:
                 lines.append(f"- **[{title_line}]({rel})**")
 
+    archive_files = sorted(storage.archive_dir.glob("*.md"), reverse=True)
+    if archive_files:
+        lines.extend(["", "## 历史精华编年史（按年浏览）", ""])
+        for path in archive_files:
+            year = path.stem
+            header_meta = ""
+            for ln in path.read_text(encoding="utf-8").splitlines()[:8]:
+                if ln.startswith("- **年度收录**："):
+                    header_meta = ln.replace("- **年度收录**：", "").strip()
+                elif ln.startswith("- **精选收录**："):
+                    feat = ln.replace("- **精选收录**：", "").strip()
+                    header_meta = f"{header_meta}；{feat}" if header_meta else feat
+            if header_meta:
+                lines.append(f"- **[{year} 年精华](archive/{path.name})**：{header_meta}")
+            else:
+                lines.append(f"- **[{year} 年精华](archive/{path.name})**")
+
     lines.append("")
     index_path = storage.distilled_dir / "INDEX.md"
     index_path.write_text("\n".join(lines), encoding="utf-8")
@@ -634,7 +735,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kb-dir", help="Knowledge base directory")
     parser.add_argument(
         "--mode",
-        choices=["tag", "compile", "daily", "index-only"],
+        choices=["tag", "compile", "daily", "index-only", "archive"],
         default="daily",
         help="Distillation mode (default: daily)",
     )
@@ -686,6 +787,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         idx_path = refresh_index_md(storage)
         ensure_index(storage)
         print(f"Refreshed {idx_path}")
+        return 0
+
+    if args.mode == "archive":
+        arch_res = generate_yearly_archives(storage, min_score=args.min_score)
+        idx_path = refresh_index_md(storage)
+        ensure_index(storage)
+        print(json.dumps({"archive": arch_res, "index": str(idx_path)}, ensure_ascii=False, indent=2))
         return 0
 
     client = StdlibLLMClient()
@@ -756,6 +864,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     digest_path = append_daily_digest(storage, newly_tagged) if not args.dry_run else None
     if not args.dry_run:
+        generate_yearly_archives(storage, min_score=args.min_score)
         refresh_index_md(storage)
         ensure_index(storage)
 

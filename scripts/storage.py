@@ -71,6 +71,7 @@ class KBStorage:
         self.distilled_dir = self.root / "distilled"
         self.topics_dir = self.distilled_dir / "topics"
         self.daily_dir = self.distilled_dir / "daily"
+        self.archive_dir = self.distilled_dir / "archive"
         self.cache_dir = self.root / ".cache"
         self.index_db_path = self.cache_dir / "index.db"
         self.sync_state_path = self.meta_dir / "sync_state.json"
@@ -84,6 +85,7 @@ class KBStorage:
             self.tags_dir,
             self.topics_dir,
             self.daily_dir,
+            self.archive_dir,
             self.cache_dir,
         ]:
             d.mkdir(parents=True, exist_ok=True)
