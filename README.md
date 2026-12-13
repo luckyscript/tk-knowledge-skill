@@ -103,6 +103,7 @@ tk-knowledge-skill/
 │   ├── indexer.py                  # 本地派生 SQLite FTS5 索引（CJK 分词 + 指纹自愈）
 │   ├── embeddings.py               # Tier 2 轻量语义向量索引（NumPy float16 / 纯标准库回退）
 │   ├── query.py                    # Agent 检索 CLI（search / timeline / show / stats / pull）
+│   ├── mcp_server.py               # 双模 MCP 服务端（本地 stdio + 云端 Streamable HTTP）
 │   ├── sync_daily.py               # 每日增量同步与离线导入
 │   ├── backfill.py                 # 断点续传历史回填（按月倒推微博 + 百度空间/焦点博客）
 │   ├── backfill_local.py           # 本地连续历史原文回填脚本（自动重试与分批推送）
@@ -112,6 +113,11 @@ tk-knowledge-skill/
 │   └── adapters/
 │       ├── base.py                 # 可插拔数据源抽象接口
 │       └── tombkeeper_io.py        # tombkeeper.io SSR + Next.js RSC 零依赖解析器
+├── deploy/
+│   ├── DEPLOY_MCP.md               # MCP 部署完整文档与 AI Agent 一键部署提示词
+│   ├── install_systemd.sh          # Linux systemd + venv 一键安装脚本
+│   ├── tk-mcp.service              # systemd 守护进程模板
+│   └── nginx-tk-mcp.conf           # Nginx / 1Panel / 宝塔反代配置模板
 ├── .github/workflows/
 │   ├── daily-sync.yml              # 每日 08:00 自动增量同步、打标、更新编年史与总索引
 │   └── backfill-history.yml        # 按需历史回填工作流（默认关闭开关以节省云端额度）
@@ -208,7 +214,15 @@ python3 scripts/distill.py --kb-dir ./kb --mode archive
   - `TK_LLM_MODEL_STRONG`：Stage-2 Reduce 归并与专题增量更新强模型（如 `qwen4-max` / `qwen-plus`）
   - `TK_BACKFILL_ENABLED`：设为 `false` 即可关闭云端历史回填，仅保留每日 08:00 CST 的轻量 `Daily Sync`
 
-### 5. 开启 Tier 2 轻量语义混合检索（可选）
+### 5. 部署为远程 / 本地 MCP 服务（附 AI Agent 一键部署提示词）
+
+项目内置双模 MCP 服务端 [scripts/mcp_server.py](scripts/mcp_server.py)（纯只读检索，**零 LLM API Key / 零 Token 消耗**），暴露 `tk_search`、`tk_timeline`、`tk_get_doc`、`tk_read_index`、`tk_read_topic`、`tk_read_archive`、`tk_stats` 7 个 Tools、3 类 Resources 及 `tk_analyze` Prompt，支持：
+- **本地 `stdio`**：单机离线接入 Claude Desktop / Cursor / Antigravity；
+- **云端 `Streamable HTTP`**：部署到自有 Linux 服务器（`venv` + `systemd` + `Nginx` + `HTTPS`），配合 GitHub Actions 每日自动热刷新，多设备直接通过 `https://<你的域名>/mcp` + `Bearer Token` 接入。
+
+> **让 AI Agent 帮你一键部署**：直接打开 **[deploy/DEPLOY_MCP.md](deploy/DEPLOY_MCP.md)**，复制里面的「AI Agent 一键部署提示词」发给 Antigravity / Claude Code / Codex，填入你的服务器与域名，Agent 即可自动完成免密、只读 Deploy Key、venv、`systemd`、Nginx + Let's Encrypt HTTPS 证书及 GitHub Actions 热刷新全链路部署与验收。
+
+### 6. 开启 Tier 2 轻量语义混合检索（可选）
 
 无需部署 Milvus / Chroma / `sqlite-vec`，支持任何 OpenAI 兼容 `/embeddings` 接口（如百炼 `text-embedding-v3` 或本地 Ollama `bge-m3`）：
 
@@ -225,7 +239,7 @@ python3 scripts/embeddings.py --kb-dir ./kb --min-score 3
 python3 scripts/query.py search "如何建立个人不可替代性"
 ```
 
-### 6. 运行单元测试
+### 7. 运行单元测试
 
 ```bash
 python3 -m unittest discover -s tests -v
