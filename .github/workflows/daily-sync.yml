@@ -2,8 +2,8 @@ name: Daily Sync & Distill tombkeeper KB
 
 on:
   schedule:
-    # Run daily at 08:00 Asia/Shanghai (00:00 UTC)
-    - cron: "0 0 * * *"
+    # Run daily at 08:23 Asia/Shanghai (00:23 UTC; off-peak minute avoids 00:00 UTC queue delays)
+    - cron: "23 0 * * *"
   workflow_dispatch:
     inputs:
       days:
@@ -156,3 +156,17 @@ jobs:
             sleep 3
           done
           exit 1
+
+      - name: Trigger remote MCP server hot-refresh (optional)
+        env:
+          TK_MCP_REFRESH_URL: ${{ secrets.TK_MCP_REFRESH_URL }}
+          TK_MCP_ADMIN_TOKEN: ${{ secrets.TK_MCP_ADMIN_TOKEN }}
+        run: |
+          if [ -n "$TK_MCP_REFRESH_URL" ] && [ -n "$TK_MCP_ADMIN_TOKEN" ]; then
+            echo "Notifying remote MCP server to pull & rebuild FTS5 index..."
+            curl -fsS -m 60 -X POST "$TK_MCP_REFRESH_URL" \
+              -H "Authorization: Bearer $TK_MCP_ADMIN_TOKEN"
+            echo ""
+          else
+            echo "Remote MCP refresh webhook not configured; skipping."
+          fi

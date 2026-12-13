@@ -14,4 +14,5 @@ __pycache__/
 
 # Local secrets & OS
 .env
+.env.mcp
 .DS_Store

@@ -1,10 +1,7 @@
 name: Historical Backfill tombkeeper KB
 
 on:
-  schedule:
-    # Run every 30 minutes when Repository Variable TK_BACKFILL_ENABLED == 'true'.
-    # Automatically becomes a fast no-op once all targets reach stop_month / done=true.
-    - cron: "*/30 * * * *"
+  # Historical 2003-2026 archive is 100% complete; manual-only for ad-hoc re-syncs.
   workflow_dispatch:
     inputs:
       target:

@@ -1,0 +1,4 @@
+# Optional dependencies for running scripts/mcp_server.py (stdio or Streamable HTTP).
+# Core CLI scripts (query.py, sync_daily.py, backfill.py, distill.py) remain 100% zero-dependency.
+mcp>=1.8.0,<2.0.0
+uvicorn>=0.34.0

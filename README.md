@@ -1,7 +1,6 @@
 # tk-knowledge-skill
 
 [![Daily Sync](https://github.com/luckyscript/tk-knowledge-skill/actions/workflows/daily-sync.yml/badge.svg)](https://github.com/luckyscript/tk-knowledge-skill/actions/workflows/daily-sync.yml)
-[![Historical Backfill](https://github.com/luckyscript/tk-knowledge-skill/actions/workflows/backfill-history.yml/badge.svg)](https://github.com/luckyscript/tk-knowledge-skill/actions/workflows/backfill-history.yml)
 ![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B%20(Zero%20Deps)-3776AB?logo=python&logoColor=white)
 ![Archive](https://img.shields.io/badge/Archive-2003--2026%20%7C%2017%2C493%20docs-2ea44f)
 ![Distilled](https://img.shields.io/badge/Distilled-13%20Topics%20%7C%2024%20Years-8A2BE2)

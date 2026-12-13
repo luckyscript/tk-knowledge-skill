@@ -1,0 +1,21 @@
+[Unit]
+Description=tombkeeper 23-Year Knowledge Base MCP Server (Streamable HTTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__SERVICE_USER__
+WorkingDirectory=__INSTALL_DIR__
+EnvironmentFile=__INSTALL_DIR__/.env.mcp
+ExecStart=__INSTALL_DIR__/.venv/bin/python3 __INSTALL_DIR__/scripts/mcp_server.py --transport streamable-http --host 127.0.0.1 --port 8765
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+
+# Basic hardening
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
