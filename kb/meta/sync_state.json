@@ -1,16 +1,16 @@
 {
   "last_weibo_range": {
-    "start_date": "2026-12-15",
-    "end_date": "2026-12-16",
-    "count": 10
+    "start_date": "2026-12-16",
+    "end_date": "2026-12-17",
+    "count": 9
   },
   "last_articles": {
     "wechat": 0
   },
   "last_upsert": {
-    "added": 4,
-    "updated": 0,
-    "unchanged": 6
+    "added": 5,
+    "updated": 1,
+    "unchanged": 3
   },
-  "updated_at": "2026-12-16T19:49:47+08:00"
+  "updated_at": "2026-12-17T14:13:53+08:00"
 }
