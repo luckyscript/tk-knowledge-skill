@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from array import array
 import hashlib
+from http.client import HTTPException
 import json
 import math
 import os
@@ -27,8 +28,28 @@ from urllib.request import Request, urlopen
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.schema import Document, TagRecord, resolve_kb_dir
+from scripts.schema import SKILL_ROOT, Document, TagRecord, resolve_kb_dir
 from scripts.storage import KBStorage
+
+
+def _load_env_file(env_path: Path) -> bool:
+    """Load KEY=VALUE pairs from an env file without overriding existing environment variables."""
+    if not env_path.exists():
+        return False
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = val
+    return True
 
 EmbedCallable = Callable[[list[str]], list[list[float]]]
 
@@ -93,7 +114,7 @@ class StdlibEmbeddingClient:
             else (os.environ.get("TK_LLM_BASE_URL") or "https://api.openai.com/v1")
         )
         self.base_url = (base_url or os.environ.get("TK_EMBED_BASE_URL") or default_url).strip().rstrip("/")
-        default_model = "text-embedding-v3" if is_bailian else "text-embedding-3-small"
+        default_model = "text-embedding-v4" if is_bailian else "text-embedding-3-small"
         self.model = (model or os.environ.get("TK_EMBED_MODEL") or default_model).strip()
         dim_env = os.environ.get("TK_EMBED_DIM", "").strip()
         self.dimensions = dimensions if dimensions is not None else (int(dim_env) if dim_env.isdigit() else 512)
@@ -102,7 +123,7 @@ class StdlibEmbeddingClient:
     def is_configured(self) -> bool:
         return bool(self.api_key)
 
-    def embed_texts(self, texts: list[str], retries: int = 3) -> list[list[float]]:
+    def embed_texts(self, texts: list[str], retries: int = 4) -> list[list[float]]:
         if not self.api_key:
             raise RuntimeError(
                 "Missing embedding API key. Set TK_EMBED_API_KEY (or DASHSCOPE_API_KEY / OPENAI_API_KEY)."
@@ -138,7 +159,7 @@ class StdlibEmbeddingClient:
                     time.sleep(2.0 * (2**attempt))
                     continue
                 raise last_err from exc
-            except URLError as exc:
+            except (URLError, TimeoutError, HTTPException, OSError) as exc:
                 last_err = RuntimeError(f"Embedding network error: {exc}")
                 if attempt + 1 < retries:
                     time.sleep(2.0 * (2**attempt))
@@ -197,14 +218,24 @@ class LocalVectorStore:
         }
         if _np is not None:
             mat = _np.array(vectors, dtype=_np.float16)
-            _np.save(str(self.npy_path), mat)
-        # Always write lightweight stdlib fallback if numpy is absent (or skip duplicate if numpy saved)
-        if _np is None:
+            tmp_npy = self.storage.cache_dir / "embeddings.f16.tmp.npy"
+            _np.save(str(tmp_npy), mat)
+            os.replace(tmp_npy, self.npy_path)
+            if self.bin_path.exists():
+                try:
+                    self.bin_path.unlink()
+                except OSError:
+                    pass
+        else:
             flat = array("f")
             for v in vectors:
                 flat.extend(v)
-            self.bin_path.write_bytes(flat.tobytes())
-        self.meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            tmp_bin = self.storage.cache_dir / "embeddings.f32.tmp.bin"
+            tmp_bin.write_bytes(flat.tobytes())
+            os.replace(tmp_bin, self.bin_path)
+        tmp_meta = self.storage.cache_dir / "embedding_meta.tmp.json"
+        tmp_meta.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_meta, self.meta_path)
 
     def build_incremental(
         self,
@@ -214,6 +245,7 @@ class LocalVectorStore:
         min_score: int = 3,
         batch_size: int = 10,
         dry_run: bool = False,
+        checkpoint_every: int = 50,
     ) -> dict[str, Any]:
         """Incrementally embed eligible documents, reusing unchanged cached vectors."""
         all_docs = list(self.storage.iter_documents())
@@ -257,34 +289,44 @@ class LocalVectorStore:
                 "numpy_enabled": _np is not None,
             }
 
-        for i in range(0, len(to_embed), batch_size):
+        def _flush_snapshot() -> tuple[int, int]:
+            snap_ids: list[str] = []
+            snap_vecs: list[list[float]] = []
+            snap_hashes: dict[str, str] = {}
+            dim_out = dimensions
+            for doc_id, h, _ in eligible:
+                if doc_id in existing_vecs:
+                    vec = existing_vecs[doc_id]
+                    dim_out = len(vec)
+                    snap_ids.append(doc_id)
+                    snap_vecs.append(vec)
+                    snap_hashes[doc_id] = h
+            if snap_ids:
+                self.save(model=model, dimensions=dim_out, ids=snap_ids, hashes=snap_hashes, vectors=snap_vecs)
+            return len(snap_ids), dim_out
+
+        total_batches = (len(to_embed) + batch_size - 1) // batch_size if to_embed else 0
+        for b_idx, i in enumerate(range(0, len(to_embed), batch_size), 1):
             batch = to_embed[i : i + batch_size]
             vecs = embed_fn([t[2] for t in batch])
             for (doc_id, h, _), v in zip(batch, vecs):
                 existing_vecs[doc_id] = _normalize_vec(v)
                 existing_hashes[doc_id] = h
+            if checkpoint_every > 0 and b_idx % checkpoint_every == 0 and b_idx < total_batches:
+                saved_cnt, _ = _flush_snapshot()
+                print(
+                    f"[embed] Checkpoint saved at batch {b_idx}/{total_batches} ({saved_cnt}/{len(eligible)} docs)",
+                    flush=True,
+                )
 
-        final_ids: list[str] = []
-        final_vecs: list[list[float]] = []
-        final_hashes: dict[str, str] = {}
-        actual_dim = dimensions
-        for doc_id, h, _ in eligible:
-            if doc_id in existing_vecs:
-                vec = existing_vecs[doc_id]
-                actual_dim = len(vec)
-                final_ids.append(doc_id)
-                final_vecs.append(vec)
-                final_hashes[doc_id] = h
-
-        if final_ids:
-            self.save(model=model, dimensions=actual_dim, ids=final_ids, hashes=final_hashes, vectors=final_vecs)
+        total_indexed, actual_dim = _flush_snapshot()
 
         return {
             "dry_run": False,
             "eligible_docs": len(eligible),
             "reused_cached": len(eligible) - len(to_embed),
             "newly_embedded": len(to_embed),
-            "total_indexed": len(final_ids),
+            "total_indexed": total_indexed,
             "dimensions": actual_dim,
             "model": model,
             "numpy_enabled": _np is not None,
@@ -322,8 +364,10 @@ class LocalVectorStore:
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Build incremental Tier-2 semantic vector cache for tk-knowledge-skill.")
     parser.add_argument("--kb-dir", help="Knowledge base directory")
+    parser.add_argument("--env-file", help="Optional env file path (default: auto-loads .env.mcp then .env if present)")
     parser.add_argument("--min-score", type=int, default=3, help="Minimum value_score to embed (0 = embed all)")
     parser.add_argument("--batch-size", type=int, default=10, help="Texts per embedding API call")
+    parser.add_argument("--checkpoint-every", type=int, default=50, help="Flush vector cache every N batches (0 = end only)")
     parser.add_argument("--dry-run", action="store_true", help="Estimate embedding work without API calls")
     return parser
 
@@ -331,6 +375,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    if args.env_file:
+        _load_env_file(Path(args.env_file).expanduser().resolve())
+    else:
+        _load_env_file(SKILL_ROOT / ".env.mcp")
+        _load_env_file(SKILL_ROOT / ".env")
     storage = KBStorage(resolve_kb_dir(args.kb_dir))
     client = StdlibEmbeddingClient()
     store = LocalVectorStore(storage)
@@ -341,6 +390,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         min_score=args.min_score,
         batch_size=args.batch_size,
         dry_run=args.dry_run,
+        checkpoint_every=args.checkpoint_every,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0

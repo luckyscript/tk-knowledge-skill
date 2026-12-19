@@ -38,6 +38,7 @@ from typing import Any, Optional
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from scripts.embeddings import LocalVectorStore, StdlibEmbeddingClient
 from scripts.indexer import ensure_index
 from scripts.prompts import TOPIC_TAXONOMY, topic_to_slug
 from scripts.query import get_stats, search_docs, show_doc, timeline_docs
@@ -238,7 +239,7 @@ class TKKnowledgeService:
         return path.read_text(encoding="utf-8")
 
     def refresh(self, git_pull: bool = True) -> dict[str, Any]:
-        """Thread-safe git pull --ff-only + atomic FTS5 index rebuild."""
+        """Thread-safe git pull --ff-only + atomic FTS5 index rebuild + optional incremental embeddings."""
         with _REFRESH_LOCK:
             git_info: dict[str, Any] = {"attempted": False}
             if git_pull and (self.repo_root / ".git").exists():
@@ -258,13 +259,41 @@ class TKKnowledgeService:
                     git_info["error"] = str(exc)
 
             idx = ensure_index(self.storage)
+
+            # Incrementally embed newly arrived docs when an initial vector cache & embedding key exist
+            embed_info: dict[str, Any] = {"attempted": False}
+            embed_client = StdlibEmbeddingClient()
+            vec_store = LocalVectorStore(self.storage)
+            if embed_client.is_configured() and vec_store.exists():
+                embed_info["attempted"] = True
+                min_score_raw = os.environ.get("TK_EMBED_MIN_SCORE", "3").strip()
+                min_score = int(min_score_raw) if min_score_raw.isdigit() else 3
+                try:
+                    embed_res = vec_store.build_incremental(
+                        embed_fn=embed_client.embed_texts,
+                        model=embed_client.model,
+                        dimensions=embed_client.dimensions,
+                        min_score=min_score,
+                        batch_size=10,
+                        dry_run=False,
+                        checkpoint_every=50,
+                    )
+                    embed_info["ok"] = True
+                    embed_info["newly_embedded"] = embed_res.get("newly_embedded", 0)
+                    embed_info["total_indexed"] = embed_res.get("total_indexed", 0)
+                except Exception as exc:
+                    embed_info["ok"] = False
+                    embed_info["error"] = str(exc)
+
             st = get_stats(self.storage)
             return {
                 "ok": git_info.get("ok", True),
                 "git": git_info,
                 "index": idx,
+                "embeddings": embed_info,
                 "total_docs": st["total_docs"],
                 "tagged_docs": st["tagged_docs"],
+                "semantic_cache_available": st["semantic_cache_available"],
                 "latest_published_at": st["latest_published_at"],
             }
 
@@ -497,6 +526,7 @@ def build_http_app(
                 "status": "ok",
                 "total_docs": st["total_docs"],
                 "tagged_docs": st["tagged_docs"],
+                "semantic_cache_available": st["semantic_cache_available"],
                 "earliest_published_at": st["earliest_published_at"],
                 "latest_published_at": st["latest_published_at"],
                 "freshness": st["freshness"],

@@ -93,7 +93,34 @@ python3 -m venv .venv
 - **Resources（3 类）**：`tk://index`、`tk://topic/{slug}`、`tk://archive/{year}`
 - **Prompts（1 个）**：`tk_analyze(question)`（按 TK 思维模型框架自动分步检索并溯源分析）
 
-## 四、日常运维速查
+## 四、开启 Tier-2 语义混合检索（可选，FTS5 + 向量 RRF）
+
+默认部署仅启用 Tier-1 SQLite FTS5 词法检索（零 API Key、零费用）。如需解决同义词/跨表述召回（例如搜「医美」召回写着「玻尿酸/整形/肉毒素」的原帖），可在服务器上按以下 3 步开启语义混合检索：
+
+1. **在 `/opt/tk-knowledge-skill/.env.mcp` 追加 Embedding 配置**（注意：阿里云百炼 Token Plan 通常不含向量模型，需使用普通百炼按量 Key 或任意 OpenAI 兼容 `/embeddings` 接口）：
+   ```env
+   TK_EMBED_PROVIDER=bailian
+   TK_EMBED_API_KEY=sk-你的普通百炼Key
+   TK_EMBED_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+   TK_EMBED_MODEL=text-embedding-v4
+   TK_EMBED_DIM=512
+   TK_EMBED_MIN_SCORE=3
+   ```
+2. **首次增量构建向量缓存到 `kb/.cache/`**（支持每 50 批自动断点落盘，可先加 `--dry-run` 预估条数）：
+   ```bash
+   # 预估（零费用）
+   /opt/tk-knowledge-skill/.venv/bin/python3 /opt/tk-knowledge-skill/scripts/embeddings.py --kb-dir /opt/tk-knowledge-skill/kb --min-score 3 --dry-run
+   # 正式构建（约 1.1 万篇高价值帖，百炼 text-embedding-v4 一次性仅约 ¥1.1~1.5 元）
+   /opt/tk-knowledge-skill/.venv/bin/python3 /opt/tk-knowledge-skill/scripts/embeddings.py --kb-dir /opt/tk-knowledge-skill/kb --min-score 3
+   ```
+3. **重启服务生效**：
+   ```bash
+   systemctl restart tk-mcp
+   curl -fsS http://127.0.0.1:8765/healthz   # 确认 semantic_cache_available: true
+   ```
+   > 首次建库完成后，后续每天 GitHub Actions 调用 `POST /admin/refresh`（以及 6 小时兜底刷新）都会**自动增量嵌入当天新增的几条新帖**，无需额外配置定时任务；MCP `tk_search` 回包会自动升级为 `mode: hybrid_rrf(fts5_strict+vec)`。
+
+## 五、日常运维速查
 
 ```bash
 # 查看服务状态与实时日志
