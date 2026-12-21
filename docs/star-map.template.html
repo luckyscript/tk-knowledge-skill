@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>TK 知识星图 · Knowledge Star Map</title>
+<meta name="description" content="tombkeeper 23 年知识库蒸馏出的知识星图：13 个主题星座，数百颗概念之星。拖拽旋转、滚轮缩放、点击探索。">
+<style>
+:root{
+  --bg:#050810; --panel:rgba(13,18,32,.92); --line:rgba(120,140,190,.22);
+  --fg:#dfe6f5; --dim:#8b96b3; --accent:#7dd3fc;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+#sky{position:fixed;inset:0;display:block;cursor:grab;touch-action:none}
+#sky.dragging{cursor:grabbing}
+/* ---------- header ---------- */
+header{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:flex-start;
+  justify-content:space-between;padding:18px 22px;pointer-events:none;gap:12px}
+.brand h1{font-size:19px;font-weight:600;letter-spacing:.06em;
+  text-shadow:0 0 18px rgba(125,211,252,.45)}
+.brand h1 .en{font-size:11px;color:var(--dim);font-weight:400;letter-spacing:.18em;margin-left:8px}
+.brand p{font-size:11px;color:var(--dim);margin-top:4px;letter-spacing:.04em}
+.brand a{color:var(--accent);text-decoration:none}
+/* ---------- search ---------- */
+.searchbox{pointer-events:auto;position:relative;width:min(320px,42vw)}
+.searchbox input{width:100%;padding:9px 14px 9px 34px;border-radius:20px;border:1px solid var(--line);
+  background:rgba(10,15,28,.85);color:var(--fg);font-size:13px;outline:none;backdrop-filter:blur(8px);
+  transition:border-color .2s, box-shadow .2s}
+.searchbox input:focus{border-color:rgba(125,211,252,.6);box-shadow:0 0 16px rgba(125,211,252,.18)}
+.searchbox svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);opacity:.55}
+.results{position:absolute;top:calc(100% + 6px);left:0;right:0;background:var(--panel);
+  border:1px solid var(--line);border-radius:12px;overflow:hidden;backdrop-filter:blur(12px);
+  box-shadow:0 12px 40px rgba(0,0,0,.5);display:none;max-height:320px;overflow-y:auto}
+.results.show{display:block}
+.results .item{padding:9px 14px;cursor:pointer;display:flex;align-items:center;gap:8px;font-size:12.5px}
+.results .item:hover,.results .item.active{background:rgba(125,211,252,.1)}
+.results .dot{width:7px;height:7px;border-radius:50%;flex:none;box-shadow:0 0 6px currentColor}
+.results .tt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.results .tp{font-size:10px;color:var(--dim);flex:none}
+.results .empty{padding:12px 14px;font-size:12px;color:var(--dim)}
+/* ---------- knowledge card ---------- */
+#card{position:fixed;top:76px;right:22px;width:min(360px,calc(100vw - 44px));z-index:20;
+  background:var(--panel);border:1px solid var(--line);border-radius:16px;backdrop-filter:blur(14px);
+  box-shadow:0 16px 60px rgba(0,0,0,.6);padding:20px;display:none;max-height:calc(100vh - 170px);
+  overflow-y:auto;animation:pop .25s ease}
+@keyframes pop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+#card.show{display:block}
+#card .topic-tag{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--dim);
+  border:1px solid var(--line);border-radius:12px;padding:3px 10px;margin-bottom:10px}
+#card .topic-tag i{width:7px;height:7px;border-radius:50%;box-shadow:0 0 8px currentColor}
+#card h2{font-size:16px;line-height:1.5;font-weight:600;margin-bottom:10px;padding-right:22px}
+#card .essence{font-size:13px;line-height:1.8;color:#c3cde4;border-left:2px solid var(--accent);
+  padding-left:12px;margin-bottom:16px}
+#card h3{font-size:11px;color:var(--dim);letter-spacing:.12em;margin:14px 0 8px;font-weight:500}
+#card .rel{display:flex;flex-wrap:wrap;gap:6px}
+#card .rel button{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--fg);
+  background:rgba(125,140,190,.1);border:1px solid var(--line);border-radius:14px;padding:5px 11px;
+  cursor:pointer;transition:background .15s;max-width:100%}
+#card .rel button:hover{background:rgba(125,211,252,.16)}
+#card .rel button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}
+#card .rel i{width:6px;height:6px;border-radius:50%;flex:none;box-shadow:0 0 6px currentColor}
+#card ul.refs{list-style:none}
+#card ul.refs li{margin-bottom:6px}
+#card ul.refs a{display:flex;align-items:center;gap:8px;font-size:12px;color:#a8c8ee;
+  text-decoration:none;padding:6px 10px;border-radius:8px;background:rgba(125,140,190,.07);
+  transition:background .15s}
+#card ul.refs a:hover{background:rgba(125,211,252,.14)}
+#card ul.refs .src{font-size:10px;padding:1px 7px;border-radius:8px;flex:none;
+  background:rgba(125,211,252,.15);color:var(--accent)}
+#card ul.refs .date{color:var(--dim);font-size:11px;margin-left:auto;flex:none}
+#card .deep{display:block;margin-top:14px;text-align:center;font-size:12.5px;color:var(--accent);
+  text-decoration:none;border:1px solid rgba(125,211,252,.35);border-radius:10px;padding:9px;
+  transition:background .15s}
+#card .deep:hover{background:rgba(125,211,252,.12)}
+#card .close{position:absolute;top:12px;right:14px;background:none;border:none;color:var(--dim);
+  font-size:18px;cursor:pointer;line-height:1;padding:4px}
+#card .close:hover{color:var(--fg)}
+/* ---------- legend ---------- */
+#legend{position:fixed;bottom:0;left:0;right:0;z-index:10;padding:10px 16px calc(12px + env(safe-area-inset-bottom));
+  background:linear-gradient(transparent,rgba(5,8,16,.9) 40%);pointer-events:none}
+#legend .chips{display:flex;gap:7px;overflow-x:auto;pointer-events:auto;padding-bottom:4px;
+  scrollbar-width:none;justify-content:flex-start}
+#legend .chips::-webkit-scrollbar{display:none}
+@media(min-width:1100px){#legend .chips{justify-content:center;flex-wrap:wrap}}
+#legend .chip{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--fg);
+  background:rgba(13,18,32,.8);border:1px solid var(--line);border-radius:14px;padding:5px 12px;
+  cursor:pointer;backdrop-filter:blur(6px);transition:all .15s;user-select:none}
+#legend .chip i{width:7px;height:7px;border-radius:50%;box-shadow:0 0 7px currentColor}
+#legend .chip small{color:var(--dim);font-size:10px}
+#legend .chip:hover{border-color:rgba(125,211,252,.5)}
+#legend .chip.on{background:rgba(125,211,252,.14);border-color:rgba(125,211,252,.6)}
+#legend .meta{text-align:center;font-size:10px;color:var(--dim);margin-top:7px;letter-spacing:.05em}
+#legend .meta a{color:#6b7A99;text-decoration:none}
+/* ---------- hint / tooltip ---------- */
+#hint{position:fixed;bottom:86px;left:50%;transform:translateX(-50%);font-size:11px;color:var(--dim);
+  background:rgba(13,18,32,.7);border:1px solid var(--line);border-radius:14px;padding:6px 16px;
+  pointer-events:none;transition:opacity 1s;backdrop-filter:blur(6px);white-space:nowrap}
+#tip{position:fixed;z-index:15;pointer-events:none;background:var(--panel);border:1px solid var(--line);
+  border-radius:8px;padding:6px 11px;font-size:12px;display:none;max-width:260px;backdrop-filter:blur(8px)}
+#tip small{display:block;color:var(--dim);font-size:10px;margin-top:2px}
+@media(max-width:640px){
+  header{flex-direction:column}
+  .searchbox{width:100%}
+  #card{top:auto;bottom:70px;right:12px;left:12px;width:auto;max-height:52vh}
+  #hint{display:none}
+}
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+
+<header>
+  <div class="brand">
+    <h1>TK 知识星图<span class="en">KNOWLEDGE STAR MAP</span></h1>
+    <p>tombkeeper 2003–2026 知识库蒸馏 · <span id="stat"></span> · 每日刷新 <span id="gen"></span> · <a id="repo" href="#" target="_blank" rel="noopener">GitHub</a></p>
+  </div>
+  <div class="searchbox">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8b96b3" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+    <input id="q" type="text" placeholder="搜索概念，定位其星座…  ( / )" autocomplete="off">
+    <div class="results" id="results"></div>
+  </div>
+</header>
+
+<div id="card">
+  <button class="close" id="cardClose" aria-label="关闭">✕</button>
+  <div class="topic-tag" id="cardTopic"><i></i><span></span></div>
+  <h2 id="cardTitle"></h2>
+  <div class="essence" id="cardEssence"></div>
+  <h3>✦ 相关星推荐</h3>
+  <div class="rel" id="cardRel"></div>
+  <h3>✦ 深入了解 · 原文出处</h3>
+  <ul class="refs" id="cardRefs"></ul>
+  <a class="deep" id="cardDeep" href="#" target="_blank" rel="noopener">阅读该星座完整专题档案 →</a>
+</div>
+
+<div id="tip"></div>
+<div id="hint">拖拽旋转星空 · 滚轮 / 双指缩放 · 点击星星查看知识卡片</div>
+
+<div id="legend">
+  <div class="chips" id="chips"></div>
+  <div class="meta">概念取自 <a id="repo2" href="#" target="_blank" rel="noopener">tk-knowledge-skill</a> 蒸馏档案 · 内容版权归 tombkeeper 所有 · 仅供个人学习检索</div>
+</div>
+
+<script>
+const DATA = /*__STAR_DATA__*/null;
+</script>
+<script>
+"use strict";
+/* ================= state ================= */
+const canvas = document.getElementById('sky'), ctx = canvas.getContext('2d');
+let W=0, H=0, DPR=1;
+let yaw=0.6, pitch=-0.18, dist=3.0;
+let tYaw=yaw, tPitch=pitch, tDist=dist;
+let dragging=false, lastX=0, lastY=0, moved=0, lastInteract=performance.now();
+let focusTopic=-1, selected=-1, hovered=-1;
+let pinchD=0;
+const T=DATA.topics, S=DATA.stars, E=DATA.edges;
+
+/* background field stars (fixed seed) */
+const bgStars=[];
+{let s=42;const rnd=()=>(s=(s*16807)%2147483647)/2147483647;
+ for(let i=0;i<420;i++)bgStars.push({x:rnd(),y:rnd(),r:rnd()*1.1+.2,a:rnd()*.5+.12,tw:rnd()*6.28,ts:.3+rnd()*1.2});}
+
+function resize(){
+  DPR=Math.min(devicePixelRatio||1,2);
+  W=innerWidth;H=innerHeight;
+  canvas.width=W*DPR;canvas.height=H*DPR;
+  canvas.style.width=W+'px';canvas.style.height=H+'px';
+}
+addEventListener('resize',resize);resize();
+
+/* ================= 3D ================= */
+function project(x,y,z){
+  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+  const x1=x*cy+z*sy, z1=-x*sy+z*cy;
+  const y2=y*cp-z1*sp, z2=y*sp+z1*cp;
+  const f=2.4, k=f/(dist-z2);
+  const scale=Math.min(W,H)*0.46;
+  return {x:W/2+x1*k*scale, y:H/2-y2*k*scale, z:z2, k};
+}
+function flyTo(star){
+  tYaw=Math.atan2(-star.x,star.z);
+  tPitch=Math.atan2(-star.y,Math.hypot(star.x,star.z));
+  /* normalize yaw path */
+  while(tYaw-yaw>Math.PI)tYaw-=2*Math.PI;
+  while(tYaw-yaw<-Math.PI)tYaw+=2*Math.PI;
+  tDist=Math.min(tDist,2.6);
+  lastInteract=performance.now();
+}
+
+/* ================= render ================= */
+let projs=new Array(S.length);
+function draw(now){
+  /* easing */
+  const idle=now-lastInteract>4000 && !dragging && selected<0;
+  if(idle)tYaw+=0.00045;
+  yaw+=(tYaw-yaw)*0.08; pitch+=(tPitch-pitch)*0.08; dist+=(tDist-dist)*0.1;
+  pitch=Math.max(-1.35,Math.min(1.35,pitch)); tPitch=Math.max(-1.35,Math.min(1.35,tPitch));
+
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  /* deep space bg */
+  const g=ctx.createRadialGradient(W*.5,H*.42,0,W*.5,H*.5,Math.max(W,H)*.75);
+  g.addColorStop(0,'#0a1024');g.addColorStop(.55,'#070b18');g.addColorStop(1,'#04060d');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  /* nebula tints */
+  const neb=(x,y,r,c)=>{const n=ctx.createRadialGradient(x,y,0,x,y,r);n.addColorStop(0,c);n.addColorStop(1,'transparent');ctx.fillStyle=n;ctx.fillRect(x-r,y-r,r*2,r*2);};
+  neb(W*.22,H*.3,W*.3,'rgba(88,60,160,.07)');
+  neb(W*.78,H*.62,W*.32,'rgba(30,90,140,.07)');
+  neb(W*.55,H*.15,W*.2,'rgba(140,50,110,.05)');
+  /* bg stars */
+  for(const b of bgStars){
+    const a=b.a*(0.6+0.4*Math.sin(now*0.001*b.ts+b.tw));
+    ctx.globalAlpha=a;ctx.fillStyle='#cdd8f0';
+    ctx.beginPath();ctx.arc(b.x*W,b.y*H,b.r,0,6.28);ctx.fill();
+  }
+  ctx.globalAlpha=1;
+
+  for(let i=0;i<S.length;i++)projs[i]=project(S[i].x,S[i].y,S[i].z);
+
+  const dimmed=i=>focusTopic>=0&&S[i].topic!==focusTopic;
+  /* edges */
+  for(const[a,b,ti]of E){
+    const pa=projs[a],pb=projs[b];
+    const on=focusTopic===ti||(selected>=0&&(a===selected||b===selected));
+    let al=0.16+0.14*((pa.z+pb.z)/2+1)/2;
+    if(focusTopic>=0)al=focusTopic===ti?0.55:0.04;
+    if(on)al=Math.max(al,0.6);
+    ctx.strokeStyle=T[ti].color;ctx.globalAlpha=al;
+    ctx.lineWidth=on?1.4:0.7;
+    ctx.beginPath();ctx.moveTo(pa.x,pa.y);ctx.lineTo(pb.x,pb.y);ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+
+  /* constellation labels */
+  ctx.textAlign='center';
+  for(let ti=0;ti<T.length;ti++){
+    const t=T[ti],p=project(t.cx,t.cy,t.cz);
+    if(p.z<-0.25)continue;
+    const front=(p.z+1)/2;
+    let al=(0.25+0.55*front);
+    if(focusTopic>=0)al=focusTopic===ti?0.95:0.08;
+    ctx.globalAlpha=al;
+    ctx.fillStyle=t.color;
+    ctx.font=`500 ${Math.max(11,13*p.k/2)}px -apple-system,"PingFang SC",sans-serif`;
+    ctx.shadowColor=t.color;ctx.shadowBlur=12;
+    ctx.fillText(t.name,p.x,p.y-26*p.k);
+    ctx.shadowBlur=0;
+    ctx.globalAlpha=al*0.6;
+    ctx.font='10px -apple-system,sans-serif';
+    ctx.fillStyle='#8b96b3';
+    ctx.fillText(t.count+' 星',p.x,p.y-26*p.k+14);
+  }
+  ctx.globalAlpha=1;
+
+  /* stars, far to near */
+  const order=S.map((s,i)=>i).sort((a,b)=>projs[a].z-projs[b].z);
+  for(const i of order){
+    const s=S[i],p=projs[i],t=T[s.topic];
+    const front=(p.z+1)/2;
+    let al=0.35+0.65*front;
+    if(dimmed(i))al*=0.12;
+    const r=Math.max(1.2,s.m*2.4*p.k*(0.6+0.4*front));
+    const isSel=i===selected,isHov=i===hovered;
+    /* glow */
+    ctx.globalAlpha=al*(isSel||isHov?0.9:0.5);
+    const gg=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r*4);
+    gg.addColorStop(0,t.color);gg.addColorStop(1,'transparent');
+    ctx.fillStyle=gg;ctx.beginPath();ctx.arc(p.x,p.y,r*4,0,6.28);ctx.fill();
+    /* core */
+    ctx.globalAlpha=al;
+    ctx.fillStyle=isSel||isHov?'#ffffff':t.color;
+    ctx.beginPath();ctx.arc(p.x,p.y,r,0,6.28);ctx.fill();
+    /* selection pulse */
+    if(isSel){
+      const pu=(now%1600)/1600;
+      ctx.globalAlpha=(1-pu)*0.8;
+      ctx.strokeStyle=t.color;ctx.lineWidth=1.5;
+      ctx.beginPath();ctx.arc(p.x,p.y,r+4+pu*16,0,6.28);ctx.stroke();
+      ctx.globalAlpha=0.9;
+      ctx.strokeStyle='#fff';ctx.lineWidth=1;
+      ctx.beginPath();ctx.arc(p.x,p.y,r+3,0,6.28);ctx.stroke();
+    }
+    /* label for hovered / selected / focused topic front stars */
+    if(isHov||isSel||(focusTopic===s.topic&&front>0.72)){
+      ctx.globalAlpha=isHov||isSel?1:0.75;
+      ctx.fillStyle='#dfe6f5';
+      ctx.font='11px -apple-system,"PingFang SC",sans-serif';
+      ctx.shadowColor='#000';ctx.shadowBlur=6;
+      const title=s.t.length>22?s.t.slice(0,22)+'…':s.t;
+      ctx.fillText(title,p.x,p.y+r+15);
+      ctx.shadowBlur=0;
+    }
+  }
+  ctx.globalAlpha=1;
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+/* ================= interaction ================= */
+function pick(mx,my){
+  let best=-1,bd=14*14;
+  for(let i=0;i<S.length;i++){
+    if(focusTopic>=0&&S[i].topic!==focusTopic)continue;
+    const p=projs[i];if(!p)continue;
+    const d=(p.x-mx)**2+(p.y-my)**2;
+    const rr=Math.max(10,S[i].m*3*p.k);
+    if(d<Math.max(bd,rr*rr)&&d<rr*rr+80){bd=d;best=i;}
+  }
+  return best;
+}
+canvas.addEventListener('pointerdown',e=>{
+  dragging=true;moved=0;lastX=e.clientX;lastY=e.clientY;
+  canvas.classList.add('dragging');canvas.setPointerCapture(e.pointerId);
+  lastInteract=performance.now();
+});
+canvas.addEventListener('pointermove',e=>{
+  if(dragging){
+    const dx=e.clientX-lastX,dy=e.clientY-lastY;
+    moved+=Math.abs(dx)+Math.abs(dy);
+    tYaw+=dx*0.005;tPitch+=dy*0.005;
+    yaw=tYaw;pitch=tPitch;
+    lastX=e.clientX;lastY=e.clientY;lastInteract=performance.now();
+    hideTip();
+  }else{
+    const i=pick(e.clientX,e.clientY);
+    hovered=i;
+    canvas.style.cursor=i>=0?'pointer':'grab';
+    if(i>=0)showTip(i,e.clientX,e.clientY);else hideTip();
+  }
+});
+canvas.addEventListener('pointerup',e=>{
+  dragging=false;canvas.classList.remove('dragging');
+  if(moved<6){
+    const i=pick(e.clientX,e.clientY);
+    if(i>=0)openCard(i);else{closeCard();setFocus(-1);}
+  }
+});
+canvas.addEventListener('wheel',e=>{
+  e.preventDefault();
+  tDist=Math.max(1.7,Math.min(5.2,tDist+e.deltaY*0.0018));
+  lastInteract=performance.now();
+},{passive:false});
+/* pinch */
+canvas.addEventListener('touchstart',e=>{
+  if(e.touches.length===2){pinchD=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);}
+},{passive:true});
+canvas.addEventListener('touchmove',e=>{
+  if(e.touches.length===2){
+    const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+    if(pinchD>0)tDist=Math.max(1.7,Math.min(5.2,tDist*(pinchD/d)));
+    pinchD=d;lastInteract=performance.now();e.preventDefault();
+  }
+},{passive:false});
+
+/* ================= tooltip ================= */
+const tip=document.getElementById('tip');
+function showTip(i,x,y){
+  const s=S[i],t=T[s.topic];
+  tip.innerHTML=`<b style="color:${t.color}">✦</b> ${esc(s.t)}<small>${t.name}</small>`;
+  tip.style.display='block';
+  tip.style.left=Math.min(x+14,W-280)+'px';
+  tip.style.top=(y+14)+'px';
+}
+function hideTip(){tip.style.display='none';}
+function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+
+/* ================= knowledge card ================= */
+const card=document.getElementById('card');
+const SRC_NAME={weibo:'微博',wechat:'公众号',baidu:'百度空间',xfocus:'XFocus'};
+function openCard(i){
+  selected=i;const s=S[i],t=T[s.topic];
+  setFocus(s.topic,true);
+  flyTo(s);
+  const tag=document.getElementById('cardTopic');
+  tag.querySelector('i').style.color=t.color;tag.querySelector('i').style.background=t.color;
+  tag.querySelector('span').textContent=t.name;
+  document.getElementById('cardTitle').textContent=s.t;
+  document.getElementById('cardEssence').textContent=s.e;
+  const rel=document.getElementById('cardRel');rel.innerHTML='';
+  for(const rid of s.rel||[]){
+    const rs=S[rid],rt=T[rs.topic];
+    const b=document.createElement('button');
+    b.innerHTML=`<i style="color:${rt.color};background:${rt.color}"></i><span>${esc(rs.t)}</span>`;
+    b.onclick=()=>openCard(rid);
+    rel.appendChild(b);
+  }
+  const ul=document.getElementById('cardRefs');ul.innerHTML='';
+  for(const r of s.refs||[]){
+    const li=document.createElement('li');
+    li.innerHTML=`<a href="${r.url}" target="_blank" rel="noopener"><span class="src">${SRC_NAME[r.s]||r.s}</span><span>原文 ↗</span><span class="date">${r.d}</span></a>`;
+    ul.appendChild(li);
+  }
+  if(!(s.refs||[]).length)ul.innerHTML='<li style="font-size:12px;color:var(--dim)">该概念为专题综述，见下方完整档案。</li>';
+  const deep=document.getElementById('cardDeep');
+  deep.href=t.doc;deep.textContent=`阅读「${t.name}」完整专题档案 →`;
+  card.classList.add('show');
+  hideTip();
+}
+function closeCard(){selected=-1;card.classList.remove('show');}
+document.getElementById('cardClose').onclick=()=>{closeCard();};
+addEventListener('keydown',e=>{
+  if(e.key==='Escape'){closeCard();hideResults();setFocus(-1);}
+  if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}
+});
+
+/* ================= focus / legend ================= */
+function setFocus(ti,keepCard){
+  focusTopic=ti;
+  if(!keepCard&&ti<0)closeCard();
+  document.querySelectorAll('#chips .chip').forEach((c,idx)=>c.classList.toggle('on',idx-1===ti));
+}
+const chips=document.getElementById('chips');
+{
+  const all=document.createElement('button');
+  all.className='chip on';all.innerHTML='✦ 全部星空';
+  all.onclick=()=>{setFocus(-1);closeCard();};
+  chips.appendChild(all);
+  T.forEach((t,ti)=>{
+    const c=document.createElement('button');
+    c.className='chip';
+    c.innerHTML=`<i style="color:${t.color};background:${t.color}"></i>${t.name}<small>${t.count}</small>`;
+    c.onclick=()=>{
+      if(focusTopic===ti){setFocus(-1);closeCard();return;}
+      closeCard();setFocus(ti);
+      flyTo({x:t.cx,y:t.cy,z:t.cz});tDist=3.0;
+    };
+    chips.appendChild(c);
+  });
+}
+
+/* ================= search ================= */
+const q=document.getElementById('q'),results=document.getElementById('results');
+let matches=[],activeIdx=-1;
+function hideResults(){results.classList.remove('show');activeIdx=-1;}
+function renderResults(){
+  if(!q.value.trim()){hideResults();return;}
+  const kw=q.value.trim().toLowerCase();
+  matches=S.filter(s=>s.t.toLowerCase().includes(kw)||s.e.toLowerCase().includes(kw)||T[s.topic].name.toLowerCase().includes(kw)).slice(0,8);
+  results.innerHTML='';
+  if(!matches.length){results.innerHTML='<div class="empty">未找到匹配的概念 ✧ 试试「漏洞」「欲望」「AI」…</div>';}
+  matches.forEach((s,idx)=>{
+    const t=T[s.topic];
+    const d=document.createElement('div');
+    d.className='item'+(idx===activeIdx?' active':'');
+    d.innerHTML=`<span class="dot" style="color:${t.color};background:${t.color}"></span><span class="tt">${esc(s.t)}</span><span class="tp">${t.name}</span>`;
+    d.onclick=()=>{openCard(s.id);hideResults();q.blur();};
+    results.appendChild(d);
+  });
+  results.classList.add('show');
+}
+q.addEventListener('input',()=>{activeIdx=-1;renderResults();});
+q.addEventListener('focus',renderResults);
+q.addEventListener('keydown',e=>{
+  if(e.key==='ArrowDown'){activeIdx=Math.min(activeIdx+1,matches.length-1);renderResults();e.preventDefault();}
+  else if(e.key==='ArrowUp'){activeIdx=Math.max(activeIdx-1,0);renderResults();e.preventDefault();}
+  else if(e.key==='Enter'&&matches.length){openCard(matches[Math.max(activeIdx,0)].id);hideResults();q.blur();}
+});
+document.addEventListener('click',e=>{if(!e.target.closest('.searchbox'))hideResults();});
+
+/* ================= meta ================= */
+document.getElementById('stat').textContent=`${T.length} 星座 · ${S.length} 概念之星`;
+document.getElementById('gen').textContent=DATA.generated;
+document.getElementById('repo').href=DATA.repo;
+document.getElementById('repo2').href=DATA.repo;
+setTimeout(()=>{document.getElementById('hint').style.opacity='0';},9000);
+</script>
+</body>
+</html>

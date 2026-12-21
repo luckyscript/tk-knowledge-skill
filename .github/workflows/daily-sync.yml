@@ -108,6 +108,18 @@ jobs:
             python3 scripts/distill.py --mode "$DISTILL_MODE"
           fi
 
+      - name: Rebuild Knowledge Star Map (docs/index.html)
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+        run: |
+          python3 scripts/build_star_map.py
+          # Keep generated timestamp out of the diff: only commit when knowledge content changed
+          if git diff --quiet -- docs/index.html; then
+            echo "Star map content unchanged."
+          else
+            echo "Star map refreshed with new knowledge."
+          fi
+
       - name: Write GitHub Actions Job Summary
         env:
           TK_KB_DIR: ${{ github.workspace }}/kb
@@ -129,7 +141,7 @@ jobs:
 
           # Exclude auto-generated INDEX.md before rebase so concurrent pushes never conflict on it
           git checkout -- kb/distilled/INDEX.md 2>/dev/null || true
-          git add kb/raw kb/meta kb/distilled
+          git add kb/raw kb/meta kb/distilled docs/index.html
           git reset -- kb/distilled/INDEX.md 2>/dev/null || true
 
           if git diff --cached --quiet; then
