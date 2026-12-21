@@ -83,6 +83,8 @@
 
 **在线地址：<https://luckyscript.github.io/tk-knowledge-skill/>**
 
+[![TK 知识星图 · Knowledge Star Map](docs/screenshot.png)](https://luckyscript.github.io/tk-knowledge-skill/)
+
 把 13 份专题蒸馏档案渲染成一片可交互的深色星空：每个星座是一个知识主题，星座内的每颗星是一个具体概念，光线勾勒出星座结构。
 
 - **拖拽旋转**星空、**滚轮 / 双指缩放**，闲置时星空缓慢自转
