@@ -47,6 +47,7 @@ from scripts.prompts import (
 )
 from scripts.schema import CST, SKILL_ROOT, Document, TagRecord, now_iso, resolve_kb_dir
 from scripts.storage import KBStorage
+from scripts.weekly_distill import load_pending, save_pending, run_weekly_compile
 
 LLMCallable = Callable[[str, str, str], str]
 
@@ -269,6 +270,7 @@ def run_stage1_tagging(
     limit: Optional[int] = None,
     since_days: Optional[int] = None,
     dry_run: bool = False,
+    queue_min_score: Optional[int] = None,
 ) -> dict[str, Any]:
     """Tag untagged documents in batches and persist incrementally to meta/tags/YYYY-MM.jsonl.
 
@@ -300,6 +302,7 @@ def run_stage1_tagging(
         }
 
     total_written = 0
+    pending_compile = load_pending(storage) if queue_min_score is not None else set()
     high_value_topics: set[str] = set()
     filtered_ids: list[str] = []
 
@@ -343,7 +346,14 @@ def run_stage1_tagging(
         print(f"[distill:tag] Batch {b_idx}/{total_batches} ({len(batch)} docs) via {model}...", flush=True)
         batch_records = _tag_resilient(batch)
         if batch_records:
-            # Flush every batch immediately so progress is never lost
+            # Persist queue intent first, then tags. A failed tag write leaves a
+            # retryable pending source rather than a tag with no pending work.
+            if queue_min_score is not None:
+                batch_docs = {doc.id: doc for doc in batch}
+                for rec in batch_records:
+                    if rec.value_score >= queue_min_score or (batch_docs[rec.id].source != "weibo" and rec.value_score >= 3):
+                        pending_compile.update((topic, rec.id) for topic in rec.topics if topic in TOPIC_TAXONOMY)
+                save_pending(storage, pending_compile)
             total_written += storage.upsert_tags(batch_records, doc_month_map)
             for rec in batch_records:
                 if rec.value_score >= 4:
@@ -433,7 +443,8 @@ def run_stage2_compile(
             ),
             reverse=True,
         )
-        selected = entries[:max_entries_per_topic]
+        # Filter the incremental worklist before applying the overall topic limit.
+        selected = entries
         slug = topic_to_slug(topic_name)
         out_path = storage.topics_dir / f"{slug}.md"
         has_existing = out_path.exists()
@@ -445,6 +456,7 @@ def run_stage2_compile(
             if not selected:
                 continue
 
+        selected = selected[:max_entries_per_topic]
         use_map_reduce = (not (incremental and has_existing)) and len(selected) > map_reduce_threshold
         plan_summary[topic_name] = {
             "entries": len(selected),
@@ -684,7 +696,7 @@ def refresh_index_md(storage: KBStorage) -> Path:
     ]
 
     if not topic_files:
-        lines.append("_尚未生成专题蒸馏文档。配置 LLM API 后运行 `python3 scripts/distill.py --mode daily` 即可自动编译。_")
+        lines.append("_尚未生成专题蒸馏文档。配置 LLM API 后先运行 `python3 scripts/distill.py --mode daily` 打标，再运行 `--mode weekly` 增量编译（全量重建使用 `--mode compile`）。_")
     else:
         for path in topic_files:
             content = path.read_text(encoding="utf-8")
@@ -726,7 +738,14 @@ def refresh_index_md(storage: KBStorage) -> Path:
 
     lines.append("")
     index_path = storage.distilled_dir / "INDEX.md"
-    index_path.write_text("\n".join(lines), encoding="utf-8")
+    content = "\n".join(lines)
+    # Do not create a new commit just because an unchanged index was regenerated.
+    if index_path.exists():
+        previous = index_path.read_text(encoding="utf-8")
+        normalize = lambda text: re.sub(r"(?m)^- \*\*更新时间\*\*：`[^`]+`$", "- **更新时间**：", text)
+        if normalize(previous) == normalize(content):
+            return index_path
+    index_path.write_text(content, encoding="utf-8")
     return index_path
 
 
@@ -735,9 +754,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kb-dir", help="Knowledge base directory")
     parser.add_argument(
         "--mode",
-        choices=["tag", "compile", "daily", "index-only", "archive"],
+        choices=["tag", "compile", "daily", "weekly", "index-only", "archive"],
         default="daily",
-        help="Distillation mode (default: daily)",
+        help="daily: tag and queue; weekly: bounded topic additions; compile: explicit full rebuild",
     )
     parser.add_argument("--topic", action="append", help="Restrict Stage-2 compilation to specific topic(s)")
     parser.add_argument("--batch-size", type=int, default=12, help="Posts per Stage-1 tagging LLM call")
@@ -796,9 +815,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps({"archive": arch_res, "index": str(idx_path)}, ensure_ascii=False, indent=2))
         return 0
 
-    client = StdlibLLMClient()
+    client = StdlibLLMClient(timeout=120 if args.mode == "weekly" else 300)
 
-    if args.mode == "tag":
+    if args.mode in ("tag", "daily"):
+        before_ids = set(storage.load_all_tags())
+        before_pending = load_pending(storage)
         res = run_stage1_tagging(
             storage,
             llm_fn=client.complete,
@@ -807,12 +828,31 @@ def main(argv: Optional[list[str]] = None) -> int:
             limit=args.limit,
             since_days=args.since_days,
             dry_run=args.dry_run,
+            queue_min_score=args.min_score,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         if not args.dry_run:
+            newly_tagged = set(storage.load_all_tags()) - before_ids
+            queued = len(load_pending(storage) - before_pending)
+            if args.mode == "daily":
+                append_daily_digest(storage, sorted(newly_tagged))
+                generate_yearly_archives(storage, min_score=args.min_score)
             refresh_index_md(storage)
             ensure_index(storage)
+            print(f"Queued {queued} topic/source pairs for weekly compilation.")
         return 0
+
+    if args.mode == "weekly":
+        res = run_weekly_compile(
+            storage, client.complete, client.strong_model,
+            limit=args.limit if args.limit is not None else 40,
+            target_topics=args.topic, dry_run=args.dry_run,
+        )
+        if not args.dry_run:
+            refresh_index_md(storage)
+            ensure_index(storage)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1 if res.get("failures") else 0
 
     if args.mode == "compile":
         res = run_stage2_compile(
@@ -831,55 +871,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
-    # mode == "daily": Stage-1 incremental tag -> Stage-2 incremental patch only on hit high-value topics
-    before_ids = set(storage.load_all_tags().keys())
-    tag_res = run_stage1_tagging(
-        storage,
-        llm_fn=client.complete,
-        model=client.fast_model,
-        batch_size=args.batch_size,
-        limit=args.limit,
-        since_days=args.since_days,
-        dry_run=args.dry_run,
-    )
-    after_ids = set(storage.load_all_tags().keys())
-    newly_tagged = sorted(after_ids - before_ids)
-
-    hit_topics = tag_res.get("new_high_value_topics") or []
-    compile_res: dict[str, Any] = {"skipped": True, "reason": "no new high-value topics"}
-    if hit_topics and not args.dry_run:
-        compile_res = run_stage2_compile(
-            storage,
-            llm_fn=client.complete,
-            model=client.strong_model,
-            target_topics=hit_topics,
-            min_score=args.min_score,
-            incremental=True,
-            only_doc_ids=set(newly_tagged),
-            dry_run=False,
-            map_model=client.fast_model,
-            map_reduce_threshold=args.map_threshold,
-            chunk_size=args.chunk_size,
-        )
-
-    digest_path = append_daily_digest(storage, newly_tagged) if not args.dry_run else None
-    if not args.dry_run:
-        generate_yearly_archives(storage, min_score=args.min_score)
-        refresh_index_md(storage)
-        ensure_index(storage)
-
-    print(
-        json.dumps(
-            {
-                "stage1_tag": tag_res,
-                "stage2_compile": compile_res,
-                "daily_digest": str(digest_path) if digest_path else None,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
-    return 0
+    raise AssertionError(f"Unhandled mode: {args.mode}")
 
 
 if __name__ == "__main__":

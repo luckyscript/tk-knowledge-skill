@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from datetime import datetime, timedelta
 import shutil
 import tempfile
 import unittest
@@ -18,7 +19,7 @@ from scripts.distill import (
     run_stage1_tagging,
     run_stage2_compile,
 )
-from scripts.schema import Document, TagRecord
+from scripts.schema import CST, Document, TagRecord
 from scripts.storage import KBStorage
 
 
@@ -39,7 +40,7 @@ class TestDistillPipeline(unittest.TestCase):
                 Document(
                     id="weibo:w1",
                     source="weibo",
-                    published_at="2026-12-06 12:00",
+                    published_at=(datetime.now(CST) - timedelta(days=1)).strftime("%Y-%m-%d %H:%M"),
                     body="今天天气不错。",
                     url="https://tombkeeper.io/weibo/w1",
                 ),
