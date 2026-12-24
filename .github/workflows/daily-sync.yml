@@ -3,7 +3,9 @@ name: Daily Sync & Distill tombkeeper KB
 on:
   schedule:
     # Run daily at 08:23 Asia/Shanghai (00:23 UTC; off-peak minute avoids 00:00 UTC queue delays)
-    - cron: "23 0 * * *"
+    - cron: "23 0 * * 1-6"
+    # Sunday: daily tagging followed by bounded weekly compilation
+    - cron: "23 0 * * 0"
   workflow_dispatch:
     inputs:
       days:
@@ -23,12 +25,13 @@ on:
         required: false
         default: "1"
       distill_mode:
-        description: "Distillation mode: daily | tag | compile | index-only | skip"
+        description: "Mode: daily (tag + queue) | weekly | tag | compile (full rebuild) | index-only | skip"
         required: false
         type: choice
         default: "daily"
         options:
           - daily
+          - weekly
           - tag
           - compile
           - index-only
@@ -45,11 +48,14 @@ jobs:
   daily-sync:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      topic_changed: ${{ steps.topic_commit.outputs.changed }}
+      topic_ref: ${{ steps.topic_commit.outputs.ref }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -80,10 +86,59 @@ jobs:
               --no-rebuild-index
           fi
 
-      - name: Run distillation or refresh Tier-0 INDEX.md
+      - name: Publish raw data and refresh Tier-0 (no model)
+        id: raw
         env:
           TK_KB_DIR: ${{ github.workspace }}/kb
-          DISTILL_MODE: ${{ github.event.inputs.distill_mode || 'daily' }}
+          TARGET_REF: ${{ github.ref_name }}
+        run: |
+          python3 scripts/distill.py --mode index-only
+          bash scripts/publish_kb.sh "chore(kb): raw sync $(date -u +'%Y-%m-%d')" "$TARGET_REF"
+
+      - name: Refresh remote MCP after raw publish (optional)
+        continue-on-error: true
+        env:
+          TK_MCP_REFRESH_URL: ${{ secrets.TK_MCP_REFRESH_URL }}
+          TK_MCP_ADMIN_TOKEN: ${{ secrets.TK_MCP_ADMIN_TOKEN }}
+          TK_MCP_ORIGIN_IP: ${{ secrets.TK_MCP_ORIGIN_IP }}
+        run: bash scripts/refresh_mcp.sh
+
+      - name: Resolve mode
+        id: mode
+        env:
+          REQUESTED_MODE: ${{ github.event.inputs.distill_mode }}
+          SCHEDULE: ${{ github.event.schedule }}
+          TK_LLM_API_KEY: ${{ secrets.TK_LLM_API_KEY }}
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+        run: |
+          MODE="${REQUESTED_MODE:-daily}"
+          if [ "$SCHEDULE" = "23 0 * * 0" ]; then MODE=weekly; fi
+          if [ -z "$TK_LLM_API_KEY" ] && [ -z "$DASHSCOPE_API_KEY" ]; then MODE=index-only; fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+
+      - name: Tag new records and queue high-value sources
+        if: steps.mode.outputs.mode == 'daily' || steps.mode.outputs.mode == 'weekly' || steps.mode.outputs.mode == 'tag'
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+          TK_LLM_PROVIDER: ${{ vars.TK_LLM_PROVIDER }}
+          TK_LLM_BASE_URL: ${{ vars.TK_LLM_BASE_URL }}
+          TK_LLM_API_KEY: ${{ secrets.TK_LLM_API_KEY }}
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          TK_LLM_MODEL_FAST: ${{ vars.TK_LLM_MODEL_FAST }}
+          TK_LLM_MODEL_STRONG: ${{ vars.TK_LLM_MODEL_STRONG }}
+          TARGET_REF: ${{ github.ref_name }}
+        run: |
+          # Daily has no strong-model call. Tags and the pending queue commit together.
+          python3 scripts/distill.py --mode daily --limit 60
+          bash scripts/publish_kb.sh "chore(kb): daily tags $(date -u +'%Y-%m-%d')" "$TARGET_REF"
+
+      - name: Compile bounded weekly additions or explicit manual full rebuild
+        if: steps.mode.outputs.mode == 'weekly' || steps.mode.outputs.mode == 'compile'
+        id: compile
+        continue-on-error: true
+        env:
+          TK_KB_DIR: ${{ github.workspace }}/kb
+          DISTILL_MODE: ${{ steps.mode.outputs.mode }}
           TK_LLM_PROVIDER: ${{ vars.TK_LLM_PROVIDER }}
           TK_LLM_BASE_URL: ${{ vars.TK_LLM_BASE_URL }}
           TK_LLM_API_KEY: ${{ secrets.TK_LLM_API_KEY }}
@@ -91,36 +146,43 @@ jobs:
           TK_LLM_MODEL_FAST: ${{ vars.TK_LLM_MODEL_FAST }}
           TK_LLM_MODEL_STRONG: ${{ vars.TK_LLM_MODEL_STRONG }}
         run: |
-          HAS_KEY="no"
-          if [ -n "$TK_LLM_API_KEY" ] || [ -n "$DASHSCOPE_API_KEY" ]; then
-            HAS_KEY="yes"
-          fi
-
-          if [ "$DISTILL_MODE" = "skip" ]; then
-            echo "Distillation skipped by input."
-          elif [ "$DISTILL_MODE" = "index-only" ] || [ "$HAS_KEY" = "no" ]; then
-            echo "Running index-only refresh (distill_mode=$DISTILL_MODE, api_key_set=$HAS_KEY)."
-            python3 scripts/distill.py --mode index-only
-          elif [ "$DISTILL_MODE" = "daily" ]; then
-            # Only tag & incrementally revise posts from the last 14 days so historical backlogs never stall daily sync
-            python3 scripts/distill.py --mode daily --since-days 14 --limit 60
+          if [ "$DISTILL_MODE" = "weekly" ]; then
+            python3 scripts/distill.py --mode weekly --limit 40
           else
-            python3 scripts/distill.py --mode "$DISTILL_MODE"
+            python3 scripts/distill.py --mode compile
           fi
 
-      - name: Rebuild Knowledge Star Map (docs/index.html)
+      - name: Publish validated topic updates
+        id: topic_commit
+        # Weekly can commit partial validated work + remaining queue; failed full rebuild must not publish.
+        if: steps.compile.outcome == 'success' || (steps.mode.outputs.mode == 'weekly' && steps.compile.outcome == 'failure')
         env:
           TK_KB_DIR: ${{ github.workspace }}/kb
+          TARGET_REF: ${{ github.ref_name }}
         run: |
+          before=$(git rev-parse HEAD)
           python3 scripts/build_star_map.py
-          # Keep generated timestamp out of the diff: only commit when knowledge content changed
-          if git diff --quiet -- docs/index.html; then
-            echo "Star map content unchanged."
+          python3 scripts/distill.py --mode index-only
+          bash scripts/publish_kb.sh "chore(kb): topic distillation $(date -u +'%Y-%m-%d')" "$TARGET_REF"
+          after=$(git rev-parse HEAD)
+          echo "ref=$after" >> "$GITHUB_OUTPUT"
+          if git diff --quiet "$before" "$after" -- kb/distilled/topics docs/index.html; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Star map refreshed with new knowledge."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Refresh remote MCP after model work (optional)
+        if: always() && steps.raw.outcome == 'success' && steps.mode.outputs.mode != 'index-only' && steps.mode.outputs.mode != 'skip'
+        continue-on-error: true
+        env:
+          TK_MCP_REFRESH_URL: ${{ secrets.TK_MCP_REFRESH_URL }}
+          TK_MCP_ADMIN_TOKEN: ${{ secrets.TK_MCP_ADMIN_TOKEN }}
+          TK_MCP_ORIGIN_IP: ${{ secrets.TK_MCP_ORIGIN_IP }}
+        run: bash scripts/refresh_mcp.sh
+
       - name: Write GitHub Actions Job Summary
+        if: always() && steps.raw.outcome == 'success'
         env:
           TK_KB_DIR: ${{ github.workspace }}/kb
         run: |
@@ -132,64 +194,17 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Commit & push plain-text updates
-        env:
-          TK_KB_DIR: ${{ github.workspace }}/kb
-        run: |
-          git config user.name "tk-kb-bot"
-          git config user.email "tk-kb-bot@users.noreply.github.com"
+      - name: Report compilation failure without rolling back published raw or tags
+        if: steps.compile.outcome == 'failure'
+        run: exit 1
 
-          # Exclude auto-generated INDEX.md before rebase so concurrent pushes never conflict on it
-          git checkout -- kb/distilled/INDEX.md 2>/dev/null || true
-          git add kb/raw kb/meta kb/distilled docs/index.html
-          git reset -- kb/distilled/INDEX.md 2>/dev/null || true
-
-          if git diff --cached --quiet; then
-            echo "No new plain-text updates today."
-            exit 0
-          fi
-
-          git commit -m "chore(kb): daily sync $(date -u +'%Y-%m-%d')"
-
-          for attempt in 1 2 3; do
-            git pull --rebase origin "${{ github.ref_name }}"
-            python3 scripts/distill.py --mode index-only
-            git add kb/distilled/INDEX.md
-            if ! git diff --cached --quiet; then
-              git commit --amend --no-edit
-            fi
-            if git push origin "HEAD:${{ github.ref_name }}"; then
-              exit 0
-            fi
-            echo "Push raced (attempt $attempt); stripping INDEX.md diff and retrying..."
-            git checkout HEAD~1 -- kb/distilled/INDEX.md 2>/dev/null || true
-            git add kb/distilled/INDEX.md
-            git commit --amend --no-edit
-            sleep 3
-          done
-          exit 1
-
-      - name: Trigger remote MCP server hot-refresh (optional)
-        continue-on-error: true
-        env:
-          TK_MCP_REFRESH_URL: ${{ secrets.TK_MCP_REFRESH_URL }}
-          TK_MCP_ADMIN_TOKEN: ${{ secrets.TK_MCP_ADMIN_TOKEN }}
-          TK_MCP_ORIGIN_IP: ${{ secrets.TK_MCP_ORIGIN_IP }}
-        run: |
-          if [ -n "$TK_MCP_REFRESH_URL" ] && [ -n "$TK_MCP_ADMIN_TOKEN" ]; then
-            echo "Notifying remote MCP server to pull & rebuild FTS5 index..."
-            CURL_ARGS=(-fsS -m 60 -X POST "$TK_MCP_REFRESH_URL" -H "Authorization: Bearer $TK_MCP_ADMIN_TOKEN" -H "User-Agent: tk-kb-daily-sync/1.0")
-            if [ -n "$TK_MCP_ORIGIN_IP" ]; then
-              HOST="$(python3 -c 'import os, urllib.parse; print(urllib.parse.urlparse(os.environ["TK_MCP_REFRESH_URL"]).hostname or "")')"
-              if [ -n "$HOST" ]; then
-                CURL_ARGS+=(--resolve "${HOST}:443:${TK_MCP_ORIGIN_IP}")
-              fi
-            fi
-            if ! curl "${CURL_ARGS[@]}"; then
-              echo "::warning::Remote MCP hot-refresh webhook failed; server will still self-sync on its periodic schedule."
-              exit 1
-            fi
-            echo ""
-          else
-            echo "Remote MCP refresh webhook not configured; skipping."
-          fi
+  deploy-pages:
+    needs: daily-sync
+    if: always() && github.ref_name == 'main' && needs.daily-sync.outputs.topic_changed == 'true'
+    uses: ./.github/workflows/pages.yml
+    with:
+      ref: ${{ needs.daily-sync.outputs.topic_ref }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

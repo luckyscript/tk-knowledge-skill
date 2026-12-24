@@ -91,7 +91,7 @@
 - **点击星星**弹出知识卡片：一句话精华、相关星推荐、微博 / 公众号 / 百度空间 / XFocus 原文链接、专题档案入口
 - **搜索框**（快捷键 `/`）直接定位概念并高亮其星座，镜头自动飞过去
 - **底部主题图例**可单独聚焦任一星座
-- **每日自动刷新**：daily-sync 工作流蒸馏后重建星图，Pages 工作流自动部署；单文件静态页（`docs/index.html`），零外部依赖
+- **每周增量刷新**：每日先独立发布原始归档和 INDEX，再打标；周日仅处理待蒸馏的高价值来源并重建星图，专题变化后调用 Pages 工作流部署；单文件静态页（`docs/index.html`），零外部依赖
 
 本地重建：`python3 scripts/build_star_map.py`（模板：`docs/star-map.template.html`）。
 
@@ -137,7 +137,7 @@ tk-knowledge-skill/
 │   ├── tk-mcp.service              # systemd 守护进程模板
 │   └── nginx-tk-mcp.conf           # Nginx / 1Panel / 宝塔反代配置模板
 ├── .github/workflows/
-│   ├── daily-sync.yml              # 每日 08:00 自动增量同步、打标、更新编年史与总索引
+│   ├── daily-sync.yml              # 每日 08:23 自动同步与打标；周日增量蒸馏，人工按需全量重建
 │   └── backfill-history.yml        # 按需历史回填工作流（默认关闭开关以节省云端额度）
 └── kb/                             # 知识库数据目录（也可通过 TK_KB_DIR 外置）
     ├── raw/                        # 原始归档（weibo JSONL + wechat/baidu/xfocus Markdown）
@@ -205,8 +205,12 @@ cp .env.example .env
 # 1) 增量同步最近 7 天微博 + 公众号最新文章
 python3 scripts/sync_daily.py --kb-dir ./kb --days 7 --articles wechat --article-pages 1
 
-# 2) 每日增量蒸馏（仅打标新帖 -> 增量更新命中的高价值专题 -> 追加每日日志 -> 更新年度编年史与 INDEX.md）
-python3 scripts/distill.py --kb-dir ./kb --mode daily --since-days 14 --limit 60
+# 2) 每日打标、每周增量蒸馏（原始同步独立于模型）
+# 每日：打标、记录高价值来源待处理队列、生成更新日志/编年史，不调用强模型
+python3 scripts/distill.py --kb-dir ./kb --mode daily --limit 60
+
+# 每周：处理持久队列中的最多 40 个专题/来源组合，仅追加小段落，保留原专题
+python3 scripts/distill.py --kb-dir ./kb --mode weekly --limit 40
 
 # 3) 本地大批量历史打标（每 12 条即时落盘、每 120 条自动 rebase 推送，支持断点续跑与限流退避）
 python3 scripts/tag_local.py --kb-dir ./kb --chunk-docs 120
