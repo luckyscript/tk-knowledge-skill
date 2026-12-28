@@ -16,3 +16,9 @@ __pycache__/
 .env
 .env.mcp
 .DS_Store
+
+# Quartz v4 generated build artifacts & exported content
+site/node_modules/
+site/public/
+site/.quartz-cache/
+site/content/

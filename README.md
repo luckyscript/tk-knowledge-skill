@@ -261,7 +261,14 @@ python3 scripts/embeddings.py --kb-dir ./kb --min-score 3
 python3 scripts/query.py search "如何建立个人不可替代性"
 ```
 
-### 7. 运行单元测试
+### 7. 部署 Quartz v4 静态双链阅览站（Cloudflare Pages）
+
+仓库 `site/` 下已集成 **Quartz v4** 静态知识图谱站，构建时由 [scripts/build_quartz_content.py](scripts/build_quartz_content.py) 自动将 `kb/distilled/`（13 份全景专题 + 24 年编年史 + 每日更新日志）编译为带 `[[双向链接]]`、关系图谱、反向链接与全文搜索的静态站点，每次 `Daily Sync` 推送后由 Cloudflare Pages 自动重编发布。
+
+- **Cloudflare Pages 构建设置**：Root directory = `site`，Build command = `npm run pages:build`，Build output directory = `public`（已内置 `.node-version` 锁定 Node `22`）。
+- **私有保护与本地预览**：详见 **[deploy/DEPLOY_QUARTZ.md](deploy/DEPLOY_QUARTZ.md)**（含 Cloudflare Zero Trust Access 邮箱/SSO 登录保护配置）。
+
+### 8. 运行单元测试
 
 ```bash
 python3 -m unittest discover -s tests -v
